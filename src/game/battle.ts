@@ -2565,12 +2565,15 @@ export function heroAttackDamage(b: BattleState, kind: AttackKind): { min: numbe
   const hitKind = archBasicKind(b);
   let min = 0;
   let max = 0;
+  const pierceNext = (b.p.statuses.nextPierce ?? 0) > 0;
   strikes.forEach((hand, i) => {
     const bonus = i === 0 ? (b.p.statuses.bulwarkStrike ?? 0) : 0;
     const lo = calcWeaponRoll(b, 1, 0, { hand, kind: lowKind, preview: true }).d;
     const hi = calcWeaponRoll(b, 1, 0, { hand, kind: highKind, preview: true }).d;
-    min += damageAfterEnemyDefense(b, strikeRawNow(b, lo + bonus, hitKind), hitKind);
-    max += damageAfterEnemyDefense(b, strikeRawNow(b, hi + bonus, hitKind), hitKind);
+    /* Пробитие (Змеиный выпад) берёт только первый удар атаки, как в бою. */
+    const pierce = i === 0 && pierceNext;
+    min += damageAfterEnemyDefense(b, strikeRawNow(b, lo + bonus, hitKind), hitKind, { preview: true, pierce });
+    max += damageAfterEnemyDefense(b, strikeRawNow(b, hi + bonus, hitKind), hitKind, { preview: true, pierce });
   });
   return { min, max, hands: strikes.length };
 }
@@ -2634,7 +2637,7 @@ export function heroAttackBreakdown(
   ];
   /* Масло магии: удар сверх оружия при каждом попадании (oilOnHit → elementalHit). */
   if (s.oilType === "magic" && s.oilRounds > 0 && b.enemy.hp > 0) {
-    const per = damageAfterEnemyDefense(b, strikeRawNow(b, s.oilPower ?? 0, "magic"), "magic");
+    const per = damageAfterEnemyDefense(b, strikeRawNow(b, s.oilPower ?? 0, "magic"), "magic", { preview: true });
     if (per > 0) {
       direct.push({
         type: "magic",
@@ -2878,7 +2881,16 @@ export type HitKind = "phys" | "magic" | "pure";
  * Урон, который доходит до врага после его брони, защит и эффектов.
  * Бой и сводка («По противнику», урон приёма) считают одной функцией.
  */
-export function damageAfterEnemyDefense(b: BattleState, raw: number, kind: HitKind): number {
+/**
+ * Урон после защиты врага. Подсказка (preview) не меняет состояние героя: Змеиный выпад не тратится.
+ * pierce — пробитие для подсказки (первый удар атаки); без него берётся состояние героя.
+ */
+export function damageAfterEnemyDefense(
+  b: BattleState,
+  raw: number,
+  kind: HitKind,
+  opts: { preview?: boolean; pierce?: boolean } = {},
+): number {
   let d = raw;
   if (hasLeg(b, "executioner") && kind !== "phys" && b.enemy.hp <= b.enemy.maxHp * 0.5) {
     d = Math.round(d * (1 + legPower(b, "executioner", "damage") / 100));
@@ -2888,10 +2900,11 @@ export function damageAfterEnemyDefense(b: BattleState, raw: number, kind: HitKi
   if (kind === "phys") {
     const pierce = rarePower(b, "pierce", "armor");
     /* Сквозь броню: приёмы Тень, Обратный хват, Змеиный выпад (следующий), Фехтование. */
+    const pierceNext = opts.pierce ?? (b.p.statuses.nextPierce ?? 0) > 0;
     const ignoreNow = (b.p.statuses.ignoreArmorNow ?? 0) > 0 || (b.p.statuses.fencingTurns ?? 0) > 0 ||
-      (b.p.statuses.gripTurn ?? 0) > 0 || (b.p.statuses.nextPierce ?? 0) > 0;
+      (b.p.statuses.gripTurn ?? 0) > 0 || pierceNext;
     const effArmor = Math.round(Math.max(0, enemyArmorNow(b.enemy) - pierce) * (1 - (ignoreNow ? 1 : (b.armorIgnore ?? 0))));
-    if ((b.p.statuses.nextPierce ?? 0) > 0) b.p.statuses.nextPierce = 0;
+    if (!opts.preview && (b.p.statuses.nextPierce ?? 0) > 0) b.p.statuses.nextPierce = 0;
     d -= effArmor;
     /* Каменная шкура и укрепление рода — врождённые свойства породы,
        а не эффекты: истощение их не снимает. */
@@ -7324,8 +7337,9 @@ export function combatReadout(b: BattleState): CombatReadout {
   const rawMax = Math.max(1, Math.round((baseMax + totalFlat) * totalMult));
 
   /* Что останется после брони и защит противника: тот же конвейер, что и при ударе. */
-  const effMin = damageAfterEnemyDefense(b, rawMin, "phys");
-  const effMax = damageAfterEnemyDefense(b, rawMax, "phys");
+  const pierceNext = (b.p.statuses.nextPierce ?? 0) > 0;
+  const effMin = damageAfterEnemyDefense(b, rawMin, "phys", { preview: true, pierce: pierceNext });
+  const effMax = damageAfterEnemyDefense(b, rawMax, "phys", { preview: true, pierce: pierceNext });
 
   /* Приём сейчас: тот же бросок с бонусом приёма и множителем навыков. Магия и пробивание — без брони. */
   const techSkill = b.p.weaponSkill;
@@ -7335,10 +7349,15 @@ export function combatReadout(b: BattleState): CombatReadout {
     if (techSkill.effect === "double_attack") {
       /* Каждый из ударов — обычная атака: без бонуса приёма и без пассивного раскрытия техники. */
       const hits = scaleIntegerByLevel(2, techSkill.level ?? 1);
-      const hitMin = damageAfterEnemyDefense(b, Math.max(1, Math.round((baseMin + totalFlat) * totalMult)), "phys");
-      const hitMax = damageAfterEnemyDefense(b, Math.max(1, Math.round((baseMax + totalFlat) * totalMult)), "phys");
-      techMin = hitMin * hits;
-      techMax = hitMax * hits;
+      const rawHitMin = Math.max(1, Math.round((baseMin + totalFlat) * totalMult));
+      const rawHitMax = Math.max(1, Math.round((baseMax + totalFlat) * totalMult));
+      /* Пробитие берёт только первый удар; остальные идут через броню. */
+      const firstMin = damageAfterEnemyDefense(b, rawHitMin, "phys", { preview: true, pierce: pierceNext });
+      const firstMax = damageAfterEnemyDefense(b, rawHitMax, "phys", { preview: true, pierce: pierceNext });
+      const restMin = damageAfterEnemyDefense(b, rawHitMin, "phys", { preview: true, pierce: false });
+      const restMax = damageAfterEnemyDefense(b, rawHitMax, "phys", { preview: true, pierce: false });
+      techMin = firstMin + restMin * (hits - 1);
+      techMax = firstMax + restMax * (hits - 1);
     } else if (NO_ATTACK_EFFECTS.has(techSkill.effect ?? "") && !DIRECT_DAMAGE_EFFECTS.has(techSkill.effect ?? "")) {
       /* Приём без удара (Подготовка, Пузырь, Целебный дождь и т. п.): урона в превью нет. */
       techMin = null;
@@ -7350,7 +7369,7 @@ export function combatReadout(b: BattleState): CombatReadout {
       /* Стихия: множитель рода цели считается до усиления магии, как в elementalHit. */
       const elemMult = techSkill.element ? enemyElementMult(b, techSkill.element) : 1;
       const boosted = elemMult <= 0 ? 0 : Math.round(Math.round(raw * elemMult) * magicMultNow(b));
-      techMin = boosted > 0 ? damageAfterEnemyDefense(b, boosted, "magic") : 0;
+      techMin = boosted > 0 ? damageAfterEnemyDefense(b, boosted, "magic", { preview: true }) : 0;
       techMax = techMin;
     } else {
       const kind = techniqueHitKind({ magic: techSkill.magic, effect: techSkill.effect });
@@ -7359,8 +7378,9 @@ export function combatReadout(b: BattleState): CombatReadout {
       /* Тень за спиной бьёт сквозь броню: превью считает так же, как удар в бою. */
       const savedIgnore = b.p.statuses.ignoreArmorNow;
       if (techSkill.effect === "shadow_behind") b.p.statuses.ignoreArmorNow = 1;
-      techMin = damageAfterEnemyDefense(b, Math.max(1, Math.round((baseMin + totalFlat + tech) * totalMult * skillM)), kind);
-      techMax = damageAfterEnemyDefense(b, Math.max(1, Math.round((baseMax + totalFlat + tech) * totalMult * skillM)), kind);
+      const techPierce = kind === "phys" && pierceNext;
+      techMin = damageAfterEnemyDefense(b, Math.max(1, Math.round((baseMin + totalFlat + tech) * totalMult * skillM)), kind, { preview: true, pierce: techPierce });
+      techMax = damageAfterEnemyDefense(b, Math.max(1, Math.round((baseMax + totalFlat + tech) * totalMult * skillM)), kind, { preview: true, pierce: techPierce });
       b.p.statuses.ignoreArmorNow = savedIgnore;
     }
   }
