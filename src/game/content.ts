@@ -2091,7 +2091,7 @@ export interface ItemDef {
       | "bleed" | "blight" | "wither" | "buff_break" | "oil" | "immunity"
       | "burn_flask" | "crystal_freeze" | "seal_moves"
       | "stamina" | "antidote"
-      | "special_kit" | "special_lockpick" | "special_map" | "special_water" | "special_torch";
+      | "special_kit" | "special_lockpick" | "special_map" | "special_water" | "special_torch" | "special_food";
     power?: number;
     /** Сколько ударов действует эффект (для похищения жизни). */
     hits?: number;

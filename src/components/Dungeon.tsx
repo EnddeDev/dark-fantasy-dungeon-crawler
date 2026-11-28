@@ -2,6 +2,8 @@ import { shownEventKind } from "../game/mapEvents";
 import { Fragment, useMemo, useState } from "react";
 import { Footprints, X } from "lucide-react";
 import { ITEMS, canTwoHandGrip, canWear, consumableIntReq, consumablePower, slotsForItem, wearRequirementNote } from "../game/content";
+import { derived } from "../game/battle";
+import { FOOD_STAMINA } from "../game/stamina";
 import { Btn } from "./ui";
 import { TORCH, computeVisibility, monsterKindAt, monsterThreatAt, openDirs, trapKindAt } from "../game/maze";
 import { foeArtSrc } from "../game/artManifest";
@@ -46,7 +48,8 @@ export function Dungeon({
   pathPaused: boolean;
   onMove: (dx: number, dy: number) => void;
   onCellClick: (x: number, y: number) => void;
-  onUseItem: (id: string) => void;
+  /** Предмет на карте; для еды — сколько единиц съесть. */
+  onUseItem: (id: string, count?: number) => void;
   onCancelPath: () => void;
   onResumePath: () => void;
   onSetPouch?: (index: number, id: string | null) => string | null;
@@ -65,6 +68,8 @@ export function Dungeon({
   const [detailUid, setDetailUid] = useState<string | null>(null);
   const [bagOpen, setBagOpen] = useState(false);
   const [questsOpen, setQuestsOpen] = useState(false);
+  /* Сколько единиц еды съесть на карте (выбирается степпером). */
+  const [foodCount, setFoodCount] = useState(1);
   const activeQuests = logOf(player).active.length;
 
   /* 0 — темнота, 1 — луч факела, 2 — уже пройденные клетки */
@@ -122,6 +127,8 @@ export function Dungeon({
     const t = ITEMS[id]?.use?.type;
     return t === "heal" || t === "cleanse" || t === "antidote" || t === "special_map" || t === "special_water" || t === "special_torch";
   });
+  /* Еда: отдельная строка с выбором количества, не кнопка «одна единица». */
+  const foodEntry = Object.entries(bag).find(([id, n]) => n > 0 && ITEMS[id]?.use?.type === "special_food");
 
 
   const detailItem = player.armory.find((item) => item.uid === detailUid);
@@ -702,6 +709,50 @@ export function Dungeon({
 
           <div className="border border-line bg-slab/70 px-4 py-3">
             <div className="sc mb-2">Перевязка в коридоре</div>
+            {foodEntry && (() => {
+              const [fid, have] = foodEntry;
+              const def = ITEMS[fid];
+              const d = derived(player);
+              const cur = player.stamina ?? d.staminaMax;
+              const missing = Math.max(0, d.staminaMax - cur);
+              const per = def.use?.power ?? FOOD_STAMINA;
+              const useful = Math.ceil(missing / per);
+              /* Съесть можно не больше, чем нужно до полной выносливости, и не больше запаса. */
+              const maxEat = Math.min(have, useful);
+              const count = Math.min(Math.max(1, foodCount), Math.max(1, maxEat));
+              const gain = Math.min(missing, count * per);
+              return (
+                <div className="mb-2 flex flex-wrap items-center gap-3 border border-verd/60 bg-slab2 px-3 py-2">
+                  <ItemArt id={fid} name={def.name} size={36} framed={false} />
+                  <span className="mr-auto">
+                    <span className="block font-display text-[0.94rem] uppercase tracking-[0.1em] text-verd">
+                      {def.name} <span className="font-mono text-[0.84rem]">×{have}</span>
+                    </span>
+                    <span className="block font-mono text-[0.82rem] text-mute">
+                      {maxEat === 0
+                        ? "выносливость уже полная"
+                        : `+${per} выносливости за ед. · сейчас ${cur}/${d.staminaMax}`}
+                    </span>
+                  </span>
+                  <div className="flex items-center gap-2">
+                    <Btn disabled={maxEat === 0 || count <= 1} onClick={() => setFoodCount(count - 1)}>−</Btn>
+                    <span className="w-8 text-center font-mono text-parch">{count}</span>
+                    <Btn disabled={maxEat === 0 || count >= maxEat} onClick={() => setFoodCount(count + 1)}>+</Btn>
+                  </div>
+                  <Btn
+                    tone="verd"
+                    disabled={maxEat === 0}
+                    title={maxEat === 0 ? "Выносливость уже полная" : `Съесть ${count}: +${gain} выносливости`}
+                    onClick={() => {
+                      onUseItem(fid, count);
+                      setFoodCount(1);
+                    }}
+                  >
+                    Съесть {count} · +{gain}
+                  </Btn>
+                </div>
+              );
+            })()}
             <div className="flex flex-wrap gap-2">
               {fieldConsumables.map(([id, n]) => {
                 const def = ITEMS[id];

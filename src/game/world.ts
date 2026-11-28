@@ -7,6 +7,7 @@
  */
 import type { EnemyDef, GearBaseDef, ItemDef, Recipe } from "./content";
 import type { RarityTier, WearTier } from "./types";
+import { FOOD_STAMINA } from "./stamina";
 import { techniqueFor } from "./weaponTechniques";
 
 /* ═══════════════  ЛАВКА: 10 УРОВНЕЙ  ═══════════════ */
@@ -574,6 +575,9 @@ export const EXTRA_ITEMS: ItemDef[] = [
   { id: "field_torch", name: "Факел", kind: "special", price: 35, level: 1, minFloor: 1,
     use: { type: "special_torch", rounds: 20 },
     desc: "Работает только на карте: 20 ходов, ловушки в двух шагах видны, обход и обезвреживание с преимуществом. Здесь же +1 к видимости." },
+  { id: "food", name: "Еда", kind: "special", price: 5, level: 1, minFloor: 1,
+    use: { type: "special_food", power: FOOD_STAMINA },
+    desc: `Съедается на карте: каждая единица восстанавливает ${FOOD_STAMINA} выносливости. Можно съесть сколько нужно, но не больше, чем до полной выносливости.` },
 
   /* припасы: новая вариативность */
   { id: "scroll_terror", name: "Свиток ужаса", kind: "scroll", price: 130,

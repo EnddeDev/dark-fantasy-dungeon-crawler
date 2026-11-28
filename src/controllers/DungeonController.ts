@@ -9,6 +9,7 @@ import { rollEnemy } from "../game/enemyPool";
 import { rollThreat } from "../game/content";
 import { pruneRunLoot } from "../game/runLoot";
 import { CHILL_HEAL_MULT, curseTickFrom, magicTickFrom, refreshedTick, trapTickFrom } from "../game/statusEffects";
+import { FOOD_STAMINA } from "../game/stamina";
 import { TRAP_AVOID_STAMINA, applyTrapOutcome, isBattleCurse, lockpickChance, makeTrap, resolveTrap, rollTrapKind, type TrapAction, type TrapOutcome, type TrapState } from "../game/traps";
 import type { GearItem, Player, Run, Slot } from "../game/types";
 import { SLOT_META } from "../game/types";
@@ -434,7 +435,8 @@ export class DungeonController {
     this.model.setPath(path[0]?.x === x && path[0]?.y === y ? path.slice(1) : path, true);
   }
 
-  useFieldItem(id: string): void {
+  /** Предмет на карте. Еда: count единиц (не больше запаса и не больше нужного до полной выносливости). */
+  useFieldItem(id: string, count = 1): void {
     const { run, player } = this.state;
     const def = ITEMS[id];
     if (!run || !def?.use) return;
@@ -450,6 +452,9 @@ export class DungeonController {
     const statuses = { ...player.statuses };
     let msg = "";
     let nextRun = run;
+    /* Сколько единиц уходит из рюкзака и новая выносливость (только для еды). */
+    let units = 1;
+    let stamina: number | undefined;
     if (u.type === "heal") {
       const rawAmt = biomeHealingAmount(mazeBiome(run.maze), consumablePower(def, player.stats), def.kind === "potion");
       if ((statuses.wither ?? 0) > 0) {
@@ -501,6 +506,20 @@ export class DungeonController {
       hp = Math.min(d.maxHp, hp + 5);
       statuses.burn = 0;
       msg = "Бурдюк с водой: горение снято, +5 здоровья.";
+    } else if (u.type === "special_food") {
+      const cur = player.stamina ?? d.staminaMax;
+      const missing = Math.max(0, d.staminaMax - cur);
+      const per = u.power ?? FOOD_STAMINA;
+      const useful = Math.ceil(missing / per);
+      if (useful <= 0) {
+        this.model.setModal({ kind: "note", title: "Выносливость полная", body: "Есть сейчас незачем: выносливость уже на максимуме." });
+        return;
+      }
+      const want = Number.isFinite(count) ? Math.floor(count) : 1;
+      units = Math.min(Math.max(1, want), player.bag[id] ?? 0, useful);
+      const gain = Math.min(missing, units * per);
+      stamina = cur + gain;
+      msg = `${def.name} ×${units}: +${gain} выносливости.`;
     } else if (u.type === "special_torch") {
       /* Факел работает только на карте: раскрывает ловушки в двух шагах и даёт бросок с преимуществом. */
       const lit = u.rounds ?? 20;
@@ -515,12 +534,12 @@ export class DungeonController {
       return;
     }
     this.model.update({
-      run: { ...nextRun, loot: pruneRunLoot(nextRun.loot, { [id]: 1 }) },
+      run: { ...nextRun, loot: pruneRunLoot(nextRun.loot, { [id]: units }) },
       player: (() => {
         const bag = { ...player.bag };
-        bag[id] = (bag[id] ?? 0) - 1;
+        bag[id] = (bag[id] ?? 0) - units;
         if (bag[id] <= 0) delete bag[id];
-        return { ...player, bag, hp, statuses };
+        return { ...player, bag, hp, statuses, ...(stamina !== undefined ? { stamina } : {}) };
       })(),
     });
     this.model.logRun(msg);
