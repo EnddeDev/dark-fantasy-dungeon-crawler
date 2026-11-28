@@ -75,7 +75,7 @@ export function GameView({
             pathPaused={pathPaused}
             onMove={(dx, dy) => game.dungeon.move(dx, dy)}
             onCellClick={(x, y) => game.dungeon.clickCell(x, y)}
-            onUseItem={(id) => game.dungeon.useFieldItem(id)}
+            onUseItem={(id, count) => game.dungeon.useFieldItem(id, count)}
             onCancelPath={() => game.dungeon.cancelPath()}
             onResumePath={() => game.dungeon.resumePath()}
             onSetPouch={(index, id) => game.setPouchSlot(index, id)}

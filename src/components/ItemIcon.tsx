@@ -49,6 +49,7 @@ const GLYPHS: Record<string, string> = {
   tattered_map: `<path d="M10 12l10-4 10 4 8-3v27l-8 3-10-4-10 4z" /><path d="M20 8v27M30 12v27" /><path d="M14 20l4 3 5-6 6 5" />`,
   water_skin: `<path d="M20 8h8v6c6 3 9 9 9 16a13 13 0 0 1-26 0c0-7 3-13 9-16z" /><path d="M18 30c2 3 10 3 12 0" />`,
   field_torch: `<path d="M22 20h4v22h-4z" /><path d="M24 6c6 6 6 10 0 14-6-4-6-10 0-14z" /><path d="M18 22h12" />`,
+  food: `<path d="M12 26c0-8 6-13 12-13s12 5 12 13c0 4-3 6-6 6H18c-3 0-6-2-6-6z" /><path d="M18 22h.01M24 19h.01M30 24h.01" /><path d="M16 32h16" />`,
   parchment: `<path d="M14 8h20v32H14z" /><path d="M14 8c-4 0-4 6 0 6M34 40c4 0 4-6 0-6" /><path d="M18 18h12M18 24h12M18 30h8" />`,
   magic_ink: `<path d="M18 10h12v8l4 6v16H14V24l4-6z" /><path d="M18 10h12" /><path d="M20 28c2 3 6 3 8 0" />`,
   scrap_metal: `<path d="M10 30l8-14 8 6 6-10 8 18-10 8-12-4z" /><path d="M18 16l4 12M32 12l-4 16" />`,
