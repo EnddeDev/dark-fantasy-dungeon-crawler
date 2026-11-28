@@ -160,7 +160,6 @@ import {
   STAMINA_STRUGGLE,
   STAMINA_MIN_PAID,
   STAMINA_TURN_RECOVERY,
-  STAMINA_ROUND_RECOVERY,
   STAMINA_BACKPACK,
   STAMINA_TECHNIQUE_EXTRA,
   SECOND_WIND_COST,
@@ -379,7 +378,7 @@ export interface BattleState {
     armor: number;
     evade: number;
     ap: number;
-    /** Выносливость: тратится действиями, восстанавливается в начале раунда. */
+    /** Выносливость: тратится действиями, восстанавливается в начале каждого хода героя (+20); между раундами не восстанавливается. */
     stamina: number;
     staminaMax: number;
     /** Маг. барьер сейчас и максимум на бой: поглощает урон первым, кроме ядов и кровотечения. */
@@ -4437,8 +4436,6 @@ function advance(b: BattleState) {
 
     b.round += 1;
     b.idx = 0;
-    /* Выносливость восстанавливается в начале раунда наполовину от максимума, не выше максимума. */
-    b.p.stamina = Math.min(b.p.staminaMax, b.p.stamina + Math.floor(b.p.staminaMax * STAMINA_ROUND_RECOVERY));
     const hasteBonus = b.p.statuses.haste > 0 ? 1 : 0;
     const shadowAp = b.p.statuses.shadowStep;
     /* Дополнительных ходов не бывает больше трёх за раунд. */
