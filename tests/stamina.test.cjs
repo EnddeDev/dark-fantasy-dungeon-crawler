@@ -183,7 +183,7 @@ test("не хватает на действие: действие отклоня
   assert.ok(after.log.some((l) => l.text.includes("Не хватает выносливости")));
 });
 
-test("в начале раунда выносливость восстанавливается на половину максимума, не выше максимума", () => {
+test("между раундами выносливость не восстанавливается: в новом раунде только +20 в начале хода героя", () => {
   const b = fight(hero());
   b.queue = ["p", "e"];
   b.idx = 0;
@@ -191,10 +191,8 @@ test("в начале раунда выносливость восстанавл
   let s = battle.playerAct(b, { type: "end_turn" });
   s = battle.enemyStep(s);
   assert.equal(s.round, 2, "переход в новый раунд");
-  const half = Math.floor(s.p.staminaMax / 2);
   const bonus = s.queue[s.idx] === "p" ? 20 : 0;
-  assert.equal(s.p.stamina, Math.min(s.p.staminaMax, half + bonus), "половина максимума (и +20, если ход героя первый)");
-  assert.ok(s.p.stamina < s.p.staminaMax || s.p.staminaMax <= half + bonus, "не полная, если не досталось");
+  assert.equal(s.p.stamina, bonus, "нет половины максимума; только +20, если ход героя первый");
 
   const c = fight(hero());
   c.queue = ["p", "e"];
@@ -202,7 +200,9 @@ test("в начале раунда выносливость восстанавл
   c.p.stamina = c.p.staminaMax - 3;
   let t = battle.playerAct(c, { type: "end_turn" });
   t = battle.enemyStep(t);
-  assert.equal(t.p.stamina, t.p.staminaMax, "не выше максимума");
+  const bonus2 = t.queue[t.idx] === "p" ? 20 : 0;
+  assert.equal(t.p.stamina, Math.min(c.p.staminaMax, c.p.staminaMax - 3 + bonus2), "переход раунда не добавляет половину максимума");
+  assert.ok(!t.log.some((l) => l.text.includes("Выносливость восстанавливается")), "в логе нет восстановления раунда");
 });
 
 test("каждый ход героя восстанавливает 20 выносливости, но не больше максимума", () => {
