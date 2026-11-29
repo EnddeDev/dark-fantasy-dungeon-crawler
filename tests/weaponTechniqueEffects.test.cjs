@@ -36,7 +36,7 @@ function fixture(skillId, baseId = "knife", stats = {}) {
   const b = battle.newBattle(p, 1, false, "classic", 0, 0);
   b.queue = ["p", "e"]; b.idx = 0;
   b.p.concentration = 5;
-  b.p.weaponCd = 0;
+  b.p.techCds = {};
   b.enemy.hp = 5000; b.enemy.maxHp = 5000; b.enemy.armor = 0;
   b.enemy.effects = []; b.enemy.effectPower = {};
   b.enemy.def = { ...b.enemy.def, id: "fixture", race: "none", type: "strong" };
@@ -179,7 +179,7 @@ test("Тень за спиной: первым действием хода; за
   const after = withRandom(0.99, () => battle.playerAct(b, { type: "weapon_skill" }));
   assert.equal(after.p.statuses.shadowCharges, 1, "один заряд потрачен");
   assert.equal(after.p.statuses.ignoreArmorNow, 0, "флаг сквозь броню снят после удара");
-  assert.equal(after.p.weaponCd, 0, "с зарядами перезарядки нет");
+  assert.equal(after.p.techCds.shadow_behind ?? 0, 0, "с зарядами перезарядки нет");
 
   const late = fixture("shadow_behind", "knife", { agi: 6 });
   late.p.statuses.turnActs = 1;
@@ -193,7 +193,7 @@ test("Тень за спиной: заряды кончились — перез
   b.p.statuses.shadowCharges = 1;
   const after = withRandom(0.99, () => battle.playerAct(b, { type: "weapon_skill" }));
   assert.equal(after.p.statuses.shadowCharges, 0);
-  assert.equal(after.p.weaponCd, 3, "перезарядка 3 раунда");
+  assert.equal(after.p.techCds.shadow_behind, 3, "перезарядка 3 раунда");
 });
 
 test("Фехтование: этот ход и следующий — удары сквозь защиту", () => {
@@ -359,7 +359,7 @@ test("Повторение: повторяет последний приём б�
   const repeated = withRandom(0.99, () => battle.playerAct(rep, { type: "weapon_skill" }));
   assert.equal(repeated.enemy.statuses.poison, 2, "яд наложен повтором");
   assert.equal(hp0 - repeated.enemy.hp, repeated.enemy.statuses.poisonTick, "сразу только первый тик яда (v2), без прямого удара");
-  assert.equal(repeated.p.weaponCd, 3, "сам Повтор уходит на перезарядку");
+  assert.equal(repeated.p.techCds.repeat_last, 3, "сам Повтор уходит на перезарядку");
 });
 
 test("Повторение без предыдущего приёма и свитка — отказ без траты", () => {

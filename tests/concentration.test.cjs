@@ -253,7 +253,7 @@ test("приём оружия без концентрации не примен�
   b.p.concentration = 0;
   const next = withRandom(0.45, () => battle.playerAct(b, { type: "weapon_skill" }));
   assert.equal(next.p.concentration, 0);
-  assert.equal(next.p.weaponCd, 0, "перезарядка не запущена");
+  assert.ok(Object.values(next.p.techCds).every((v) => v === 0), "перезарядка не запущена");
   assert.equal(next.enemy.hp, b.enemy.hp, "удара не было");
   assert.ok(next.log.some((l) => l.text.includes("требует 1 концентрации")));
 });

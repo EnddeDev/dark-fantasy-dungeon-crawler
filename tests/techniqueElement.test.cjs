@@ -39,7 +39,7 @@ function fixture(skillId, baseId = "wand_ash", stats = {}) {
   const b = withRandom(0.5, () => battle.newBattle(p, 1, false, "classic", 0, 0));
   b.queue = ["p", "e"]; b.idx = 0;
   b.p.concentration = 5;
-  b.p.weaponCd = 0;
+  b.p.techCds = {};
   b.enemy.hp = 5000; b.enemy.maxHp = 5000; b.enemy.armor = 0;
   b.enemy.effects = []; b.enemy.effectPower = {};
   b.enemy.statuses.poison = 0; b.enemy.statuses.bleed = 0;

@@ -659,6 +659,8 @@ export interface WeaponSkillDef {
   magic?: boolean;
   /** Стихия удара: урон проходит через уязвимости и иммунитеты рода цели. */
   element?: DamageElement;
+  /** Откуда приём у героя в бою: название оружия или «дерево навыков». Не из базы — ставит бой. */
+  source?: string;
 }
 
 export interface GearBaseDef {
@@ -1410,8 +1412,16 @@ export function weaponSkillFor(item: GearItem | null | undefined): WeaponSkillDe
     : base.weaponSkill;
   if (!raw) return null;
 
-  const level = clampGearLevel(item.level);
-  const scaleStat = gearAffinity(item);
+  /* Посох и волшебная палочка бьют приёмами магией, а не сталью. */
+  const magic = weaponTypeOfBase(item) === "staff" || weaponTypeOfBase(item) === "wand";
+  return techniqueDefFor(raw, clampGearLevel(item.level), gearAffinity(item), magic);
+}
+
+/**
+ * Приём для уровня и характеристики: сила, требование ИНТ, описание.
+ * Тот же расчёт нужен и приёму оружия, и приёму из дерева навыков (он работает с любым оружием).
+ */
+export function techniqueDefFor(raw: WeaponSkillDef, level: number, scaleStat: StatKey, magic: boolean): WeaponSkillDef {
   const range: [number, number] =
     scaleStat === "int" ? [2, 4.5] : scaleStat === "str" ? [1.5, 3.5] : [1.5, 2.5];
   const mid = (range[0] + range[1]) / 2;
@@ -1421,8 +1431,6 @@ export function weaponSkillFor(item: GearItem | null | undefined): WeaponSkillDe
   const intReq = techniqueIntReq(level, scaleStat);
   const short = STAT_META[scaleStat].short;
   const desc = techniqueDescText(raw, scaleMult, short);
-  /* Посох и волшебная палочка бьют приёмами магией, а не сталью. */
-  const magic = weaponTypeOfBase(item) === "staff" || weaponTypeOfBase(item) === "wand";
   return { ...raw, level, scaleStat, scaleMult, intReq, desc, magic };
 }
 
