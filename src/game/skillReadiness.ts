@@ -1,4 +1,4 @@
-import { SPECIAL_CONCENTRATION, attackStaminaCost, techniqueStaminaCost, type BattleState } from "./battle";
+import { SPECIAL_CONCENTRATION, attackStaminaCost, techCdOf, techniqueStaminaCost, type BattleState } from "./battle";
 import { STAMINA_BY_WEIGHT, STAMINA_TECHNIQUE_EXTRA } from "./stamina";
 
 /**
@@ -25,8 +25,9 @@ export function skillReadiness(b: BattleState, myTurn: boolean, feared: boolean)
 
   const special = canAct && conc >= SPECIAL_CONCENTRATION && !sealed;
 
-  const ws = b.p.weaponSkill;
-  const wsReady = !!ws && b.p.stats.int >= Math.max(1, ws.intReq - b.p.intDiscount) && b.p.weaponCd === 0;
+  /* Готов любой приём героя: хватает ИНТ, он не на перезарядке и есть выносливость на его стоимость. */
+  const wsReady = b.p.techniques.some((t) =>
+    b.p.stats.int >= Math.max(1, t.intReq - b.p.intDiscount) && techCdOf(b, t.id) === 0 && b.p.stamina >= techniqueStaminaCost(b, t));
   const epicReady = b.p.epicSkills.some((sk) => {
     const req = Math.max(1, sk.intReq - b.p.intDiscount);
     return b.p.stats.int >= req && (b.p.epicCds[sk.id] ?? 0) === 0;
@@ -38,7 +39,7 @@ export function skillReadiness(b: BattleState, myTurn: boolean, feared: boolean)
     return statOk && (b.p.armorCds[sk.id] ?? 0) === 0 && b.p.stamina >= cost;
   });
   /* Приём оружия или эпический стоит вес сильнейшего оружия + добавка; приём брони — свою стоимость. */
-  const techOk = (wsReady || epicReady) && b.p.stamina >= techniqueStaminaCost(b);
+  const techOk = wsReady || (epicReady && b.p.stamina >= techniqueStaminaCost(b));
   const skills = canAct && !sealed && conc >= 1 && (techOk || armorReady);
 
   const attack = canAct && b.p.statuses.sealAttack === 0 && b.p.stamina >= attackStaminaCost(b);

@@ -42,6 +42,8 @@ import {
   type EnemyMove,
   type EpicSkillDef,
   type WeaponSkillDef,
+  WEAPON_TECHNIQUES,
+  techniqueDefFor,
 } from "./content";
 import {
   GOLEM_FIRE_MULT,
@@ -181,6 +183,7 @@ import {
   scaleByLevel,
   scaleIntegerByLevel,
   techniqueIntReq,
+  clampGearLevel,
 } from "./gearScaling";
 import type {
   EnemyPassive,
@@ -194,7 +197,7 @@ import type {
   StatKey,
   Threat,
 } from "./types";
-import { activeSkillRanks, skillNum } from "./archetypeSkills";
+import { activeSkillRanks, skillBranchesOf, skillNum, skillRankOf } from "./archetypeSkills";
 import { techniqueHitKind } from "./damageModel";
 import type { DamageNumberType } from "./damageNumbers";
 import { FLEE_BATTLE_LOSS_RATE } from "./runLoss";
@@ -405,7 +408,10 @@ export interface BattleState {
     /** Основное оружие лёгкое и с ЛОВ: ЛОВ идёт в плоский урон оружия. */
     weaponAgi: boolean;
     weaponSkill: WeaponSkillDef | null;
-    weaponCd: number;
+    /** Все приёмы героя в бою: приёмы надетых оружий и открытые узлы «Приём» дерева. */
+    techniques: WeaponSkillDef[];
+    /** Перезарядка каждого приёма по его id (в раундах). */
+    techCds: Record<string, number>;
     epicSkills: EpicSkillDef[];
     epicCds: Record<string, number>;
     rareAffixes: RareAffixId[];
@@ -606,7 +612,7 @@ export const ACCURACY_MAX = 95;
 
 export type PlayerAction =
   | { type: "attack"; kind?: AttackKind }
-  | { type: "weapon_skill" }
+  | { type: "weapon_skill"; id?: string }
   | { type: "epic_skill"; id: EpicSkillId }
   | { type: "armor_skill"; id: string }
   | { type: "item"; id: string }
@@ -663,6 +669,8 @@ export interface DerivedStats {
   hit: [number, number];
   weaponName: string;
   weaponSkill: WeaponSkillDef | null;
+  /** Все приёмы героя: приёмы надетых оружий и открытые узлы «Приём» дерева. */
+  techniques: WeaponSkillDef[];
   /** Названия вещей во всех ячейках — для карточки характеристик. */
   gearNames: Partial<Record<Slot, string>>;
   rareAffixes: RareAffixId[];
@@ -699,6 +707,37 @@ export interface DerivedStats {
   weaponAgi: boolean;
 }
 
+/**
+ * Приёмы героя в бою: сначала приёмы оружия в руках (по одному на id), затем открытые узлы
+ * «Приём» дерева архетипа. Приём из дерева работает с любым оружием: уровень берётся у основного.
+ */
+function buildTechniques(
+  pl: Player,
+  handSkills: { skill: WeaponSkillDef; source: string }[],
+  mainLevel: number,
+): WeaponSkillDef[] {
+  const out: WeaponSkillDef[] = [];
+  const seen = new Set<string>();
+  for (const { skill, source } of handSkills) {
+    if (seen.has(skill.id)) continue;
+    seen.add(skill.id);
+    out.push({ ...skill, source });
+  }
+  if (pl.archetype) {
+    for (const branch of skillBranchesOf(pl.archetype)) {
+      for (const node of branch.nodes) {
+        if (node.kind !== "technique" || !node.technique || seen.has(node.technique)) continue;
+        if (skillRankOf(pl, node.id) < 1) continue;
+        const raw = WEAPON_TECHNIQUES[node.technique];
+        if (!raw) continue;
+        seen.add(node.technique);
+        out.push({ ...techniqueDefFor(raw, mainLevel, raw.scaleStat, Boolean(raw.magic)), source: "дерево навыков" });
+      }
+    }
+  }
+  return out;
+}
+
 export function derived(pl: Player): DerivedStats {
   const eq = getEquippedGear(pl);
 
@@ -727,6 +766,8 @@ export function derived(pl: Player): DerivedStats {
   let hitHi = 0;
   let mainName = "Кулаки";
   let weaponSkill: WeaponSkillDef | null = null;
+  /* Приёмы каждого оружия в руках: у двух клинков свои приёмы, оба доступны в бою. */
+  const handSkills: { skill: WeaponSkillDef; source: string }[] = [];
   /* Основное оружие лёгкое и требует ЛОВ: тогда его урон получает +1 за очко ЛОВ (как СИЛ). */
   let mainAgiWeapon = false;
   const hands: HandStrike[] = [];
@@ -761,6 +802,7 @@ export function derived(pl: Player): DerivedStats {
         name: st.base.name,
         cls,
       });
+      if (st.skill) handSkills.push({ skill: st.skill, source: st.base.name });
       if (slot === "mainHand") {
         mainName = st.base.name;
         weaponSkill = st.skill;
@@ -906,6 +948,7 @@ export function derived(pl: Player): DerivedStats {
     hit,
     weaponName: mainName,
     weaponSkill,
+    techniques: buildTechniques(pl, handSkills, eq.mainHand ? clampGearLevel(eq.mainHand.level) : 1),
     gearNames,
     rareAffixes,
     epicSkills,
@@ -1389,7 +1432,8 @@ export function newBattle(
       chanceLayers: d.chanceLayers,
       weaponName: d.weaponName,
       weaponSkill: d.weaponSkill,
-      weaponCd: 0,
+      techniques: d.techniques,
+      techCds: {},
       epicSkills: d.epicSkills,
       epicCds: {},
       armorSkills: d.armorSkills,
@@ -2386,12 +2430,30 @@ function healEnemy(b: BattleState, amount: number): number {
 }
 
 /**
+ * Приём героя по id из списка приёмов боя. Без id — основной приём оружия (внутренние вызовы повтора).
+ * Приём, которого нет в списке, но который стоит основным, тоже находится.
+ */
+export function techniqueById(b: BattleState, id?: string): WeaponSkillDef | null {
+  if (!id) return b.p.weaponSkill;
+  return b.p.techniques.find((t) => t.id === id) ?? (b.p.weaponSkill?.id === id ? b.p.weaponSkill : null);
+}
+
+/** Перезарядка приёма по id: 0, если приём готов. */
+export function techCdOf(b: BattleState, id: string): number {
+  return b.p.techCds[id] ?? 0;
+}
+
+function setTechCd(b: BattleState, id: string, rounds: number) {
+  b.p.techCds[id] = Math.max(0, rounds);
+}
+
+/**
  * Маг. барьер поглощает урон первым. Яды и кровотечение его обходят: их считают отдельно.
  * Возвращает остаток урона, который дошёл до здоровья.
  */
 /** Абсолютное знание: сбрасывает перезарядку всех приёмов героя. */
 function resetTechniqueCooldowns(b: BattleState) {
-  b.p.weaponCd = 0;
+  for (const k of Object.keys(b.p.techCds)) b.p.techCds[k] = 0;
   for (const k of Object.keys(b.p.epicCds)) b.p.epicCds[k] = 0;
   for (const k of Object.keys(b.p.armorCds)) b.p.armorCds[k] = 0;
   push(b, "Барьер снят: перезарядка всех приёмов сброшена.", "p");
@@ -2399,7 +2461,8 @@ function resetTechniqueCooldowns(b: BattleState) {
 
 /** Абсолютное знание: обычная атака сокращает перезарядку самого длинного приёма на 1 раунд. */
 function reduceOneTechniqueCooldown(b: BattleState) {
-  const cds: { v: number; set: (x: number) => void }[] = [{ v: b.p.weaponCd, set: (x) => { b.p.weaponCd = x; } }];
+  const cds: { v: number; set: (x: number) => void }[] = [];
+  for (const k of Object.keys(b.p.techCds)) cds.push({ v: b.p.techCds[k], set: (x) => { b.p.techCds[k] = x; } });
   for (const k of Object.keys(b.p.epicCds)) cds.push({ v: b.p.epicCds[k], set: (x) => { b.p.epicCds[k] = x; } });
   for (const k of Object.keys(b.p.armorCds)) cds.push({ v: b.p.armorCds[k], set: (x) => { b.p.armorCds[k] = x; } });
   const target = cds.filter((c) => c.v > 0).sort((x, y) => y.v - x.v)[0];
@@ -2408,7 +2471,7 @@ function reduceOneTechniqueCooldown(b: BattleState) {
 
 /** Единение стихий: пока приём оружия перезаряжается, обычная атака наносит магический урон. */
 function archBasicKind(b: BattleState): HitKind {
-  return hasPassive(b, "arch_archmage_5") && b.p.weaponCd > 0 ? "magic" : "phys";
+  return hasPassive(b, "arch_archmage_5") && Object.values(b.p.techCds).some((v) => v > 0) ? "magic" : "phys";
 }
 
 /**
@@ -4427,10 +4490,11 @@ function advance(b: BattleState) {
     if ((b.enemy.statuses.noEvade ?? 0) > 0) b.enemy.statuses.noEvade = (b.enemy.statuses.noEvade ?? 0) - 1;
     if ((b.enemy.statuses.shatterRounds ?? 0) > 0) b.enemy.statuses.shatterRounds = (b.enemy.statuses.shatterRounds ?? 0) - 1;
     if ((b.enemy.statuses.noGuard ?? 0) > 0) b.enemy.statuses.noGuard = (b.enemy.statuses.noGuard ?? 0) - 1;
-    if (b.p.weaponCd > 0) {
-      b.p.weaponCd -= 1;
-      /* Тень за спиной: заряды возвращаются, когда кончается перезарядка. */
-      if (b.p.weaponCd === 0 && b.p.weaponSkill?.effect === "shadow_behind") b.p.statuses.shadowCharges = 2;
+    for (const k of Object.keys(b.p.techCds)) {
+      if (b.p.techCds[k] <= 0) continue;
+      b.p.techCds[k] -= 1;
+      /* Тень за спиной: заряды возвращаются, когда кончается её перезарядка. */
+      if (b.p.techCds[k] === 0 && techniqueById(b, k)?.effect === "shadow_behind") b.p.statuses.shadowCharges = 2;
     }
     for (const k of Object.keys(b.p.epicCds)) {
       if (b.p.epicCds[k] > 0) b.p.epicCds[k] -= 1;
@@ -4815,9 +4879,9 @@ export function attackStaminaCost(b: BattleState): number {
 }
 
 /** Приём: вес сильнейшего оружия (по среднему урону) + добавка. */
-export function techniqueStaminaCost(b: BattleState): number {
+export function techniqueStaminaCost(b: BattleState, ws: WeaponSkillDef | null = b.p.weaponSkill): number {
   /* Второе дыхание стоит фиксированно, остальные приёмы — по весу оружия. */
-  if (b.p.weaponSkill?.effect === "second_wind") return spitSurcharge(b, SECOND_WIND_COST);
+  if (ws?.effect === "second_wind") return spitSurcharge(b, SECOND_WIND_COST);
   const hands = b.p.hands ?? [];
   const base = hands.length ? hands.reduce((best, h) => (h.power > best.power ? h : best)).cost : STAMINA_UNARMED;
   return spitSurcharge(b, base + STAMINA_TECHNIQUE_EXTRA);
@@ -4829,6 +4893,7 @@ export function actionStaminaCost(b: BattleState, a: PlayerAction): number {
     case "attack":
       return attackStaminaCost(b);
     case "weapon_skill":
+      return techniqueStaminaCost(b, techniqueById(b, a.id));
     case "epic_skill":
       return techniqueStaminaCost(b);
     case "armor_skill": {
@@ -5009,10 +5074,11 @@ function actInternal(b0: BattleState, a: PlayerAction, takeTurn: boolean): Battl
     }
 
     case "weapon_skill": {
-      const ws = b.p.weaponSkill;
-      if (!ws) return err("У этого оружия нет особого приёма.");
+      const ws = techniqueById(b, a.id);
+      if (!ws) return err(a.id ? "Этого приёма нет у героя." : "У этого оружия нет особого приёма.");
       if (b.p.concentration < TECHNIQUE_CONCENTRATION) return err(techniqueConcentrationMsg(b));
-      if (b.p.weaponCd > 0) return err(`Приём «${ws.name}» перезаряжается ещё ${b.p.weaponCd} р.`);
+      const cd = techCdOf(b, ws.id);
+      if (cd > 0) return err(`Приём «${ws.name}» перезаряжается ещё ${cd} р.`);
       if (ws.effect === "shadow_behind") {
         if ((b.p.statuses.turnActs ?? 0) > 0) return err("Тень за спиной работает только первым действием хода.");
         if ((b.p.statuses.shadowCharges ?? 2) <= 0) return err("Тень за спиной: заряды ещё восстанавливаются.");
@@ -5026,13 +5092,15 @@ function actInternal(b0: BattleState, a: PlayerAction, takeTurn: boolean): Battl
         const last = b.lastRepeat;
         if (!last) return err("Повторять пока нечего.");
         const savedSkill = b.p.weaponSkill;
-        b.p.weaponCd = 0;
-        if (last.kind === "tech") b.p.weaponSkill = last.ws;
+        if (last.kind === "tech") {
+          setTechCd(b, last.ws.id, 0);
+          b.p.weaponSkill = last.ws;
+        }
         const repeated = actInternal(b, last.kind === "tech" ? { type: "weapon_skill" } : { type: "item", id: last.id }, false);
         Object.assign(b, repeated);
         b.p.weaponSkill = savedSkill;
         push(b, `Повторение: ${last.kind === "tech" ? last.ws.name : (ITEMS[last.id]?.name ?? last.id)}.`, "p");
-        b.p.weaponCd = ws.cooldown;
+        setTechCd(b, ws.id, ws.cooldown);
         break;
       }
       /* Слабость не приговор: снимает свои негативные эффекты, за каждый +25 урона в этом ударе. */
@@ -5080,7 +5148,7 @@ function actInternal(b0: BattleState, a: PlayerAction, takeTurn: boolean): Battl
       if (eff === "shadow_behind") {
         b.p.statuses.shadowCharges = (b.p.statuses.shadowCharges ?? 2) - 1;
         b.p.statuses.ignoreArmorNow = 1;
-        if ((b.p.statuses.shadowCharges ?? 0) <= 0) b.p.weaponCd = ws.cooldown;
+        if ((b.p.statuses.shadowCharges ?? 0) <= 0) setTechCd(b, ws.id, ws.cooldown);
       }
       /* Захват: без уклонения героя и врага на 2 раунда. */
       if (eff === "seize") {
@@ -5313,7 +5381,7 @@ function actInternal(b0: BattleState, a: PlayerAction, takeTurn: boolean): Battl
         /* Тень за спиной с оставшимися зарядами перезарядки не получает. */
         if (eff === "shadow_behind" && (b.p.statuses.shadowCharges ?? 0) > 0) cd = 0;
         if (eff === "skill_leech" && ws.id === "soul_reprise") cd = Math.max(1, cd - techValue(ws, skOn(b, "vitality_up") ? skv(b, "vitality_up", "cd") : 2));
-        b.p.weaponCd = cd;
+        setTechCd(b, ws.id, cd);
       }
       sks(b, "upright", 0);
       sks(b, "turnAttacked", 1);
@@ -5782,7 +5850,7 @@ function actInternal(b0: BattleState, a: PlayerAction, takeTurn: boolean): Battl
     b.enemy.sphinxDown = Math.min(3, (b.enemy.sphinxDown ?? 0) + 1);
     push(b, `${b.enemy.def.name} разгадан: магическое сопротивление и укрепление −25%.`, "p");
   }
-  const endsTurn = a.type === "end_turn" || a.type === "struggle" || (a.type === "weapon_skill" && ENDING_TECH_EFFECTS.has(b.p.weaponSkill?.effect ?? "")) || b.enemy.endHeroTurn === true;
+  const endsTurn = a.type === "end_turn" || a.type === "struggle" || (a.type === "weapon_skill" && ENDING_TECH_EFFECTS.has(techniqueById(b, a.id)?.effect ?? "")) || b.enemy.endHeroTurn === true;
   b.enemy.endHeroTurn = false;
   if (takeTurn && (endsTurn || !canKeepActing(b))) advance(b);
   return b;
@@ -7248,7 +7316,7 @@ function flatOf(list: Modifier[]) {
  * проклятие, ярость, скорость, каменная кожа и прочие эффекты
  * сразу видны в числах урона и защиты.
  */
-export function combatReadout(b: BattleState): CombatReadout {
+export function combatReadout(b: BattleState, tech: WeaponSkillDef | null = b.p.weaponSkill): CombatReadout {
   const st = b.p.stats;
   const strFlat = Math.round(statDamage(st.str, b.p.passives) * weakMult(b)) + (b.p.weaponAgi ? st.agi * weakMult(b) : 0);
   const baseMin = b.p.hit[0] + strFlat;
@@ -7342,7 +7410,7 @@ export function combatReadout(b: BattleState): CombatReadout {
   const effMax = damageAfterEnemyDefense(b, rawMax, "phys", { preview: true, pierce: pierceNext });
 
   /* Приём сейчас: тот же бросок с бонусом приёма и множителем навыков. Магия и пробивание — без брони. */
-  const techSkill = b.p.weaponSkill;
+  const techSkill = tech;
   let techMin: number | null = null;
   let techMax: number | null = null;
   if (techSkill) {

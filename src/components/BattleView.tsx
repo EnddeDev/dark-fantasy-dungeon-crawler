@@ -41,6 +41,7 @@ import {
   heroAttackDamage,
   heroAttackBreakdown,
   heroAttackPreview,
+  techCdOf,
   techniqueStaminaCost,
   riskyAttackBlock,
   concentrationDelta,
@@ -478,9 +479,6 @@ export function BattleView({
   };
 
   const side = b.queue[b.idx];
-  const ws = b.p.weaponSkill;
-  const wsReq = ws ? Math.max(1, ws.intReq - b.p.intDiscount) : 0;
-  const wsIntOk = ws ? b.p.stats.int >= wsReq : false;
   /* Страх: герой уже в защите, атаки и приёмы закрыты, сумка и бегство открыты. */
   const feared = b.p.statuses.fear > 0;
   /* Опутан: кроме «выбраться» ничего нельзя, меню не показываем. */
@@ -1038,34 +1036,43 @@ export function BattleView({
                   {b.p.concentration < 1 ? " — приёмы недоступны, пока не накопится концентрация." : "."}
                 </p>
                 <div className="grid max-h-56 gap-2 overflow-y-auto pr-1">
-                  {ws ? (
-                    <button
-                      disabled={!myTurn || !wsIntOk || b.p.weaponCd > 0 || b.p.concentration < 1 || b.p.stamina < techniqueStaminaCost(b)}
-                      title={`Выносливость: ${techniqueStaminaCost(b)}. ${concText(concentrationDelta("weapon_skill"))}.`}
-                      onClick={() => act({ type: "weapon_skill" })}
-                      className="flex items-center justify-between gap-3 border border-line bg-slab2 px-3 py-2 text-left transition-colors enabled:hover:border-flame enabled:hover:bg-flame/10 disabled:opacity-45"
-                    >
-                      <span>
-                        <span className="flex flex-wrap items-baseline gap-x-2">
-                          <span className="font-display text-[1.02rem] uppercase tracking-[0.1em] text-flamehi">{ws.name}</span>
-                          {r.techMin !== null && r.techMax !== null && (
-                            <span
-                              className="font-mono text-[1rem] tab text-verd"
-                              title="Урон этого приёма по текущему противнику: с учётом его брони и защиты, твоих эффектов и бонуса приёма"
-                            >
-                              урон {r.techMin}–{r.techMax}
+                  {b.p.techniques.length ? (
+                    b.p.techniques.map((t) => {
+                      const req = Math.max(1, t.intReq - b.p.intDiscount);
+                      const intOk = b.p.stats.int >= req;
+                      const cd = techCdOf(b, t.id);
+                      const pv = combatReadout(b, t);
+                      return (
+                        <button
+                          key={t.id}
+                          disabled={!myTurn || !intOk || cd > 0 || b.p.concentration < 1 || b.p.stamina < techniqueStaminaCost(b, t)}
+                          title={`Выносливость: ${techniqueStaminaCost(b, t)}. ${concText(concentrationDelta("weapon_skill"))}.`}
+                          onClick={() => act({ type: "weapon_skill", id: t.id })}
+                          className="flex items-center justify-between gap-3 border border-line bg-slab2 px-3 py-2 text-left transition-colors enabled:hover:border-flame enabled:hover:bg-flame/10 disabled:opacity-45"
+                        >
+                          <span>
+                            <span className="flex flex-wrap items-baseline gap-x-2">
+                              <span className="font-display text-[1.02rem] uppercase tracking-[0.1em] text-flamehi">{t.name}</span>
+                              {pv.techMin !== null && pv.techMax !== null && (
+                                <span
+                                  className="font-mono text-[1rem] tab text-verd"
+                                  title="Урон этого приёма по текущему противнику: с учётом его брони и защиты, твоих эффектов и бонуса приёма"
+                                >
+                                  урон {pv.techMin}–{pv.techMax}
+                                </span>
+                              )}
+                              <span className="font-mono text-[0.82rem] text-mute">({t.source ?? b.p.weaponName})</span>
                             </span>
-                          )}
-                          <span className="font-mono text-[0.82rem] text-mute">({b.p.weaponName})</span>
-                        </span>
-                        <span className="block text-[0.89rem] leading-snug text-mute">{ws.desc}</span>
-                      </span>
-                      <span className={`shrink-0 font-mono text-[0.84rem] ${!wsIntOk ? "text-rubric" : b.p.weaponCd > 0 ? "text-mute" : "text-verd"}`}>
-                        {!wsIntOk ? `нужен ИНТ ${wsReq}` : b.p.weaponCd > 0 ? `перезар. ${b.p.weaponCd} р.` : "готово"}
-                      </span>
-                    </button>
+                            <span className="block text-[0.89rem] leading-snug text-mute">{t.desc}</span>
+                          </span>
+                          <span className={`shrink-0 font-mono text-[0.84rem] ${!intOk ? "text-rubric" : cd > 0 ? "text-mute" : "text-verd"}`}>
+                            {!intOk ? `нужен ИНТ ${req}` : cd > 0 ? `перезар. ${cd} р.` : "готово"}
+                          </span>
+                        </button>
+                      );
+                    })
                   ) : (
-                    <p className="text-xs italic text-mute">У текущего оружия нет активного приёма.</p>
+                    <p className="text-xs italic text-mute">У героя нет приёмов: ни у оружия в руках, ни в дереве навыков.</p>
                   )}
 
                   {b.p.epicSkills.map((sk) => {

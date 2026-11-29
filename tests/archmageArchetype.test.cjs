@@ -156,9 +156,9 @@ test("Абсолютное знание: барьер +200 в начале бо�
 
 test("Абсолютное знание: обычная атака сокращает перезарядку одного приёма на 1 раунд", () => {
   const s = mageFight(["arch_archmage_10"]);
-  s.p.weaponCd = 3;
+  s.p.techCds = { test_weapon: 3 };
   s.p.epicCds = { ...(s.p.epicCds ?? {}), test_epic: 2 };
   const after = withRandom(0.45, () => battle.playerAct(s, { type: "attack", kind: "normal" }));
-  assert.equal(after.p.weaponCd, 2, "самый длинный приём (оружие 3) уменьшился на 1");
+  assert.equal(after.p.techCds.test_weapon, 2, "самый длинный приём (оружие 3) уменьшился на 1");
   assert.equal(after.p.epicCds.test_epic, 2, "второй приём не тронут");
 });

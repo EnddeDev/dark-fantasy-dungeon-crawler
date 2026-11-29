@@ -31,7 +31,7 @@ function fixture(skillId, stats = {}) {
   const b = battle.newBattle(p, 1, false, "classic", 0, 0);
   b.queue = ["p", "e"]; b.idx = 0;
   b.p.concentration = 5;
-  b.p.weaponCd = 0;
+  b.p.techCds = {};
   const sk = content.EPIC_SKILLS[skillId];
   b.p.epicSkills = [{ ...sk, intReq: 1 }];
   b.p.epicSkillLevels = { [skillId]: 1 };

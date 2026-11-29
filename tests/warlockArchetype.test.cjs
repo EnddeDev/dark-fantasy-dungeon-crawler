@@ -54,7 +54,7 @@ function warlockFight(passives = [], extra = {}) {
   b.p.chanceLayers.evade = { stats: [], items: [], effects: [] };
   /* Приём без лечения и без собственных эффектов врага: только урон. */
   b.p.weaponSkill = { ...content.WEAPON_TECHNIQUES.warding_word };
-  b.p.weaponCd = 0;
+  b.p.techCds = {};
   b.p.concentration = 5;
   return b;
 }
@@ -199,7 +199,7 @@ test("Пакт без платы (эффект): после приёма с пл
   b.p.weaponSkill = { ...content.WEAPON_TECHNIQUES.pact_drain };
   const first = withRandom(0.45, () => battle.playerAct(b, { type: "weapon_skill" }));
   assert.equal(first.p.skillState.pactFree, 1, "первый приём платит и открывает пакт без платы");
-  const again = { ...first, queue: ["p", "e"], idx: 0, p: { ...first.p, weaponCd: 0 } };
+  const again = { ...first, queue: ["p", "e"], idx: 0, p: { ...first.p, techCds: {} } };
   const next = withRandom(0.45, () => battle.playerAct(again, { type: "weapon_skill" }));
   assert.ok(next.log.some((l) => l.text.includes("Пакт без платы")), "второй приём без платы");
 

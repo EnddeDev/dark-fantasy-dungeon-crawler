@@ -2053,7 +2053,7 @@ test("warlock: skill damage, cooldown reduction and lifesteal", () => {
   const after = battle.playerAct(b, { type: "weapon_skill" });
   Math.random = rnd;
   assert.ok(after.enemy.hp < b.enemy.hp);
-  assert.ok(after.p.weaponCd < b.p.weaponSkill.cooldown);
+  assert.ok((after.p.techCds[b.p.weaponSkill.id] ?? 0) < b.p.weaponSkill.cooldown);
   assert.ok(after.log.some((l) => l.text.includes("Похищение жизни")));
 });
 
