@@ -1,0 +1,69 @@
+const { test } = require("node:test");
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+const { buildSync } = require("esbuild");
+const React = require("react");
+const { renderToStaticMarkup } = require("react-dom/server");
+
+const temp = fs.mkdtempSync(path.join(process.cwd(), "node_modules", ".sumrak-skills-tree-"));
+process.on("exit", () => fs.rmSync(temp, { recursive: true, force: true }));
+
+function load(entry, name) {
+  const outfile = path.join(temp, `${name}.cjs`);
+  buildSync({
+    entryPoints: [entry],
+    outfile,
+    bundle: true,
+    platform: "node",
+    format: "cjs",
+    jsx: "automatic",
+    external: ["react", "react-dom", "react/jsx-runtime"],
+  });
+  return require(outfile);
+}
+
+const { SkillsPanel } = load("src/components/SkillsPanel.tsx", "skills-panel");
+const { PlayerFactory } = load("src/model/PlayerFactory.ts", "player-factory");
+const archetypeSkills = load("src/game/archetypeSkills.ts", "archetype-skills");
+const { ARCHETYPES } = load("src/game/archetypes.ts", "archetypes");
+
+function render(player) {
+  return renderToStaticMarkup(React.createElement(SkillsPanel, { player, onRank: () => {} }));
+}
+
+test("дерево навыков: корень сверху, три ветки, по четыре узла на каждую", () => {
+  const p = { ...PlayerFactory.createInitial(), archetype: "barbarian", level: 15, skillRanks: {} };
+  const html = render(p);
+  assert.ok(html.includes(ARCHETYPES.barbarian.name), "архетип показан корнем");
+  const branches = archetypeSkills.skillBranchesOf("barbarian");
+  assert.equal(branches.length, 3, "у архетипа три ветки");
+  for (const br of branches) {
+    assert.ok(html.includes(br.name), `ветка «${br.name}» показана`);
+    for (const node of br.nodes) {
+      assert.ok(html.includes(node.name), `узел «${node.name}» показан`);
+    }
+  }
+  const tiles = html.match(/aria-pressed="(true|false)"/g) ?? [];
+  assert.equal(tiles.length, 12, "плиток узлов 12: 3 ветки × 4");
+});
+
+test("дерево навыков: описание узла открывается по нажатию, без выбора — подсказка", () => {
+  const p = { ...PlayerFactory.createInitial(), archetype: "barbarian", level: 15, skillRanks: {} };
+  const html = render(p);
+  assert.ok(html.includes("Нажмите на узел"), "без выбора стоит подсказка");
+});
+
+test("дерево навыков: ранги отображаются на плитках, закрытые узлы приглушены", () => {
+  const branch = archetypeSkills.skillBranchesOf("barbarian")[0];
+  const passive = branch.nodes[0];
+  const p = { ...PlayerFactory.createInitial(), archetype: "barbarian", level: 15, skillRanks: { [passive.id]: 2 } };
+  const html = render(p);
+  assert.ok(html.includes("2/3"), "ранг 2 из 3 показан на плитке");
+  assert.ok(html.includes("opacity-50"), "узлы за закрытыми родителями приглушены");
+});
+
+test("дерево навыков: без архетипа панель не выводится", () => {
+  const p = { ...PlayerFactory.createInitial(), archetype: null, skillRanks: {} };
+  assert.equal(render(p), "");
+});
