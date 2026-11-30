@@ -1,11 +1,14 @@
+import { useState } from "react";
 import {
   SKILL_RANK_MAX,
   skillBranchesOf,
+  skillNodeById,
   skillNodeText,
   skillPointsAvailable,
   skillPointsEarned,
   skillPointsSpent,
   skillRankOf,
+  type SkillBranchDef,
   type SkillNodeDef,
 } from "../game/archetypeSkills";
 import { ARCHETYPES } from "../game/archetypes";
@@ -19,7 +22,14 @@ const KIND_LABEL: Record<SkillNodeDef["kind"], string> = {
   effect: "Эффект",
 };
 
-/** Экран «Навыки»: одно дерево архетипа — корень-архетип и три ветки по четыре узла, каждый узел качается до 3. */
+/* Линии дерева: тонкие полоски между плитками, как в древе навыков. */
+const LINE = "bg-flamedim/70";
+
+/**
+ * Экран «Навыки»: дерево архетипа. Сверху — архетип, от него расходятся три ветки-колонки.
+ * В каждой ветке: пассив → приём → два узла-потомка (усиление и эффект), соединённые линиями.
+ * Нажатие на плитку открывает описание узла внизу; «−» и «+1» меняют ранг.
+ */
 export function SkillsPanel({
   player,
   onRank,
@@ -27,11 +37,13 @@ export function SkillsPanel({
   player: Player;
   onRank: (nodeId: string, rank: number) => void;
 }) {
+  const [selected, setSelected] = useState<string | null>(null);
   if (!player.archetype) return null;
   const branches = skillBranchesOf(player.archetype);
   const earned = skillPointsEarned(player.level);
   const spent = skillPointsSpent(player.skillRanks);
   const free = skillPointsAvailable(player);
+  const selectedNode = selected ? skillNodeById(selected) : null;
 
   return (
     <Panel
@@ -55,59 +67,160 @@ export function SkillsPanel({
         уровень выше 5; на 15 уровне — 10. Полное дерево стоит 36 очков, выбор важнее.
       </p>
 
-      <div className="mt-3 flex flex-col gap-3">
-        {branches.map((branch) => (
-          <div key={branch.id} className="border border-flamedim/50 bg-black/25 p-3">
-            <div className="mb-2">
-              <div className="text-[1.02rem] font-semibold text-parch">{branch.name}</div>
-              <div className="text-[0.9rem] leading-snug text-parch/70">{branch.desc}</div>
+      <div className="mt-4 overflow-x-auto pb-2">
+        <div className="min-w-[700px]">
+          <div className="flex flex-col items-center">
+            <div className="border-2 border-flamedim bg-black/40 px-6 py-2 text-center">
+              <div className="font-display text-[0.95rem] uppercase tracking-[0.12em] text-flamehi">
+                {ARCHETYPES[player.archetype].name}
+              </div>
+              <div className="font-mono text-[0.75rem] text-mute">корень дерева</div>
             </div>
-            <div className="grid gap-2 md:grid-cols-2">
-              {branch.nodes.map((node) => {
-                const rank = skillRankOf(player, node.id);
-                const parentOpen = !node.requires || skillRankOf(player, node.requires) >= 1;
-                const canUp = parentOpen && rank < SKILL_RANK_MAX && free >= 1;
-                const canDown = rank > 0;
-                return (
-                  <div
-                    key={node.id}
-                    className={`grid grid-cols-[1fr_auto] gap-2 border-l-2 pl-2 ${
-                      rank > 0 ? "border-flamehi" : parentOpen ? "border-flamedim/70" : "border-mute/40"
-                    }`}
-                  >
-                    <div className="min-w-0">
-                      <div className="font-mono text-[0.75rem] uppercase tracking-wide text-mute">
-                        {KIND_LABEL[node.kind]}
-                        {!parentOpen && " · закрыто"}
-                      </div>
-                      <div className={`text-[0.98rem] font-semibold ${rank > 0 ? "text-parch" : "text-parch/75"}`}>
-                        {node.name}
-                      </div>
-                      <div className="text-[0.88rem] leading-snug text-parch/75">{skillNodeText(node, Math.max(1, rank))}</div>
-                    </div>
-                    <div className="flex flex-col items-end justify-between gap-1">
-                      <span
-                        className="font-mono text-sm tab text-flamehi"
-                        aria-label={`Ранг ${rank} из ${SKILL_RANK_MAX}`}
-                      >
-                        {rank}/{SKILL_RANK_MAX}
-                      </span>
-                      <div className="flex gap-1">
-                        <Btn tone="ghost" disabled={!canDown} onClick={() => onRank(node.id, rank - 1)}>
-                          −
-                        </Btn>
-                        <Btn tone={canUp ? "flame" : "ghost"} disabled={!canUp} onClick={() => onRank(node.id, rank + 1)}>
-                          +1
-                        </Btn>
-                      </div>
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
+            <div className={`h-5 w-px ${LINE}`} />
           </div>
-        ))}
+
+          <div className="relative grid grid-cols-3">
+            {/* Горизонтальная линия от центра первой ветки до центра третьей. */}
+            <div className={`absolute left-[16.66%] right-[16.66%] top-0 h-px ${LINE}`} />
+            {branches.map((branch) => (
+              <BranchColumn
+                key={branch.id}
+                branch={branch}
+                player={player}
+                selected={selected}
+                onSelect={setSelected}
+                onRank={onRank}
+              />
+            ))}
+          </div>
+        </div>
+      </div>
+
+      <div className="mt-4 border-t border-line/60 pt-3">
+        {selectedNode ? (
+          <NodeDetails node={selectedNode} player={player} />
+        ) : (
+          <p className="text-sm italic text-mute">Нажмите на узел, чтобы прочитать его описание.</p>
+        )}
       </div>
     </Panel>
+  );
+}
+
+function BranchColumn({
+  branch,
+  player,
+  selected,
+  onSelect,
+  onRank,
+}: {
+  branch: SkillBranchDef;
+  player: Player;
+  selected: string | null;
+  onSelect: (id: string) => void;
+  onRank: (nodeId: string, rank: number) => void;
+}) {
+  const [passive, tech, up, fx] = branch.nodes;
+  const tileProps = { player, selected, onSelect, onRank };
+  return (
+    <div className="flex flex-col items-center px-2">
+      <div className={`h-5 w-px ${LINE}`} />
+      <div className="text-center">
+        <div className="font-display text-[1rem] uppercase tracking-[0.1em] text-parch">{branch.name}</div>
+        <p className="mt-1 text-[0.82rem] leading-snug text-parch/70">{branch.desc}</p>
+      </div>
+      <div className={`h-4 w-px ${LINE}`} />
+      <NodeTile node={passive} {...tileProps} />
+      <div className={`h-4 w-px ${LINE}`} />
+      <NodeTile node={tech} {...tileProps} />
+      <div className={`h-4 w-px ${LINE}`} />
+      {/* Два потомка приёма: линия делит их пополам, от неё отходят вертикальные стойки. */}
+      <div className="relative grid w-full grid-cols-2">
+        <div className={`absolute left-1/4 right-1/4 top-0 h-px ${LINE}`} />
+        <div className="flex flex-col items-center">
+          <div className={`h-4 w-px ${LINE}`} />
+          <NodeTile node={up} {...tileProps} />
+        </div>
+        <div className="flex flex-col items-center">
+          <div className={`h-4 w-px ${LINE}`} />
+          <NodeTile node={fx} {...tileProps} />
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function NodeTile({
+  node,
+  player,
+  selected,
+  onSelect,
+  onRank,
+}: {
+  node: SkillNodeDef;
+  player: Player;
+  selected: string | null;
+  onSelect: (id: string) => void;
+  onRank: (nodeId: string, rank: number) => void;
+}) {
+  const rank = skillRankOf(player, node.id);
+  const parentOpen = !node.requires || skillRankOf(player, node.requires) >= 1;
+  const free = skillPointsAvailable(player);
+  const canUp = parentOpen && rank < SKILL_RANK_MAX && free >= 1;
+  const canDown = rank > 0;
+  const isSelected = selected === node.id;
+  const border = rank > 0 ? "border-flamehi" : parentOpen ? "border-flamedim/70" : "border-mute/40";
+  return (
+    <div className="flex w-full flex-col items-center">
+      <button
+        type="button"
+        onClick={() => onSelect(node.id)}
+        aria-pressed={isSelected}
+        title={`${KIND_LABEL[node.kind]}: ${node.name}`}
+        className={`flex h-16 w-16 flex-col items-center justify-center border-2 bg-slab2 transition-colors hover:bg-flame/10 ${border} ${
+          isSelected ? "ring-1 ring-flamehi" : ""
+        } ${parentOpen ? "" : "opacity-50"}`}
+      >
+        <span className="font-mono text-[0.68rem] uppercase tracking-wide text-mute">{KIND_LABEL[node.kind]}</span>
+        <span
+          className={`font-mono text-[0.95rem] tab ${rank > 0 ? "text-flamehi" : "text-parch/70"}`}
+          aria-label={`Ранг ${rank} из ${SKILL_RANK_MAX}`}
+        >
+          {rank}/{SKILL_RANK_MAX}
+        </span>
+      </button>
+      <div className="mt-1 min-h-[2.2rem] max-w-[9.5rem] text-center text-[0.8rem] leading-tight text-parch/85">
+        {node.name}
+      </div>
+      <div className="flex gap-1">
+        <Btn tone="ghost" disabled={!canDown} onClick={() => onRank(node.id, rank - 1)} title="Снизить ранг">
+          −
+        </Btn>
+        <Btn tone={canUp ? "flame" : "ghost"} disabled={!canUp} onClick={() => onRank(node.id, rank + 1)} title="Повысить ранг">
+          +1
+        </Btn>
+      </div>
+    </div>
+  );
+}
+
+function NodeDetails({ node, player }: { node: SkillNodeDef; player: Player }) {
+  const rank = skillRankOf(player, node.id);
+  const req = node.requires ? skillNodeById(node.requires) : null;
+  const parentOpen = !req || skillRankOf(player, req.id) >= 1;
+  return (
+    <div>
+      <div className="flex flex-wrap items-baseline gap-x-3">
+        <span className="font-display text-[1.02rem] uppercase tracking-[0.1em] text-flamehi">{node.name}</span>
+        <span className="font-mono text-[0.8rem] text-mute">{KIND_LABEL[node.kind]}</span>
+        <span className="font-mono text-[0.9rem] tab text-flamehi">
+          ранг {rank}/{SKILL_RANK_MAX}
+        </span>
+      </div>
+      <p className="mt-1 text-[0.95rem] leading-snug text-parch/85">{skillNodeText(node, Math.max(1, rank))}</p>
+      {!parentOpen && req && (
+        <p className="mt-1 font-mono text-[0.82rem] text-rubric">Сначала откройте «{req.name}».</p>
+      )}
+    </div>
   );
 }

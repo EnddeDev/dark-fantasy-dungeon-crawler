@@ -127,9 +127,8 @@ test("навыки: каждая ветка — отдельная строка"
   const html = renderToStaticMarkup(React.createElement(SkillsPanel, {
     player: makePlayer({ archetype: "barbarian", level: 8, skillRanks: {} }), onRank: noop,
   }));
-  assert.ok(html.includes('class="mt-3 flex flex-col gap-3"'), "ветки идут строками одна под другой");
-  assert.ok(!html.includes("overflow-x-auto"), "нет горизонтальной прокрутки с карточками");
-  assert.ok(!html.includes("min-w-[16rem]"), "ветки не карточками в ряд");
-  assert.ok(!html.includes("md:grid-cols-3"), "не столбцами по сетке");
-  assert.ok((html.match(/md:grid-cols-2/g) || []).length === 3, "каждая ветка — строка с сеткой узлов 2×2");
+  /* Дерево как на картинке: корень сверху, три ветки-колонки рядом, узлы цепочкой с линиями. */
+  assert.ok(html.includes("grid-cols-3"), "ветки колонками в ряд, от корня");
+  assert.ok(!html.includes('class="mt-3 flex flex-col gap-3"'), "не списком строк");
+  assert.ok((html.match(/grid-cols-2/g) || []).length === 3, "у каждой ветки два потомка приёма рядом");
 });
