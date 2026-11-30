@@ -45,13 +45,13 @@ test("дерево навыков: корень сверху, три ветки,
     }
   }
   const tiles = html.match(/aria-pressed="(true|false)"/g) ?? [];
-  assert.equal(tiles.length, 12, "плиток узлов 12: 3 ветки × 4");
+  assert.equal(tiles.length, 13, "12 плиток узлов (3 ветки × 4) и корень-архетип");
 });
 
 test("дерево навыков: описание узла открывается по нажатию, без выбора — подсказка", () => {
   const p = { ...PlayerFactory.createInitial(), archetype: "barbarian", level: 15, skillRanks: {} };
   const html = render(p);
-  assert.ok(html.includes("Нажмите на узел"), "без выбора стоит подсказка");
+  assert.ok(html.includes("Нажмите на узел или на архетип"), "без выбора стоит подсказка");
 });
 
 test("дерево навыков: ранги отображаются на плитках, закрытые узлы приглушены", () => {
@@ -66,4 +66,21 @@ test("дерево навыков: ранги отображаются на пл
 test("дерево навыков: без архетипа панель не выводится", () => {
   const p = { ...PlayerFactory.createInitial(), archetype: null, skillRanks: {} };
   assert.equal(render(p), "");
+});
+
+test("спец-приём архетипа: название, описание и условие открытия для каждого архетипа", () => {
+  const { ArchetypeSpecialDetails } = load("src/components/SkillsPanel.tsx", "skills-panel-special");
+  for (const id of Object.keys(ARCHETYPES)) {
+    const def = ARCHETYPES[id];
+    const html = renderToStaticMarkup(React.createElement(ArchetypeSpecialDetails, { archetype: id }));
+    assert.ok(html.includes(def.special.name), `${id}: название спец-приёма`);
+    assert.ok(html.includes(def.special.desc), `${id}: описание спец-приёма`);
+    assert.ok(html.includes("концентрации 5"), `${id}: условие открытия`);
+  }
+});
+
+test("корень-архетип нажимается: по нажатию в разделе выбора открывается спец-приём", () => {
+  const p = { ...PlayerFactory.createInitial(), archetype: "barbarian", level: 15, skillRanks: {} };
+  const html = render(p);
+  assert.ok(html.includes(`title="Спец-приём: ${ARCHETYPES.barbarian.special.name}"`), "у корня подсказка со спец-приёмом");
 });
