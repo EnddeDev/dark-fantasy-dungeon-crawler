@@ -11,7 +11,8 @@ import {
   type SkillBranchDef,
   type SkillNodeDef,
 } from "../game/archetypeSkills";
-import { ARCHETYPES } from "../game/archetypes";
+import { ARCHETYPES, type ArchetypeId } from "../game/archetypes";
+import { SPECIAL_CONCENTRATION } from "../game/battle";
 import type { Player } from "../game/types";
 import { Btn, Panel } from "./ui";
 
@@ -21,6 +22,9 @@ const KIND_LABEL: Record<SkillNodeDef["kind"], string> = {
   upgrade: "Усиление",
   effect: "Эффект",
 };
+
+/* Ключ выбора корня-архетипа: не совпадает ни с одним id узла. */
+const ARCHETYPE_KEY = "__archetype__";
 
 /* Линии дерева: тонкие полоски между плитками, как в древе навыков. */
 const LINE = "bg-flamedim/70";
@@ -39,11 +43,12 @@ export function SkillsPanel({
 }) {
   const [selected, setSelected] = useState<string | null>(null);
   if (!player.archetype) return null;
+  const archetype = ARCHETYPES[player.archetype];
   const branches = skillBranchesOf(player.archetype);
   const earned = skillPointsEarned(player.level);
   const spent = skillPointsSpent(player.skillRanks);
   const free = skillPointsAvailable(player);
-  const selectedNode = selected ? skillNodeById(selected) : null;
+  const selectedNode = selected && selected !== ARCHETYPE_KEY ? skillNodeById(selected) : null;
 
   return (
     <Panel
@@ -70,12 +75,18 @@ export function SkillsPanel({
       <div className="mt-4 overflow-x-auto pb-2">
         <div className="min-w-[700px]">
           <div className="flex flex-col items-center">
-            <div className="border-2 border-flamedim bg-black/40 px-6 py-2 text-center">
-              <div className="font-display text-[0.95rem] uppercase tracking-[0.12em] text-flamehi">
-                {ARCHETYPES[player.archetype].name}
-              </div>
-              <div className="font-mono text-[0.75rem] text-mute">корень дерева</div>
-            </div>
+            <button
+              type="button"
+              onClick={() => setSelected(ARCHETYPE_KEY)}
+              aria-pressed={selected === ARCHETYPE_KEY}
+              title={`Спец-приём: ${archetype.special.name}`}
+              className={`border-2 border-flamedim bg-black/40 px-6 py-2 text-center transition-colors hover:bg-flame/10 ${
+                selected === ARCHETYPE_KEY ? "ring-1 ring-flamehi" : ""
+              }`}
+            >
+              <div className="font-display text-[0.95rem] uppercase tracking-[0.12em] text-flamehi">{archetype.name}</div>
+              <div className="font-mono text-[0.75rem] text-mute">корень · спец-приём</div>
+            </button>
             <div className={`h-5 w-px ${LINE}`} />
           </div>
 
@@ -97,10 +108,12 @@ export function SkillsPanel({
       </div>
 
       <div className="mt-4 border-t border-line/60 pt-3">
-        {selectedNode ? (
+        {selected === ARCHETYPE_KEY ? (
+          <ArchetypeSpecialDetails archetype={player.archetype} />
+        ) : selectedNode ? (
           <NodeDetails node={selectedNode} player={player} />
         ) : (
-          <p className="text-sm italic text-mute">Нажмите на узел, чтобы прочитать его описание.</p>
+          <p className="text-sm italic text-mute">Нажмите на узел или на архетип, чтобы прочитать описание.</p>
         )}
       </div>
     </Panel>
@@ -221,6 +234,23 @@ function NodeDetails({ node, player }: { node: SkillNodeDef; player: Player }) {
       {!parentOpen && req && (
         <p className="mt-1 font-mono text-[0.82rem] text-rubric">Сначала откройте «{req.name}».</p>
       )}
+    </div>
+  );
+}
+
+/** Описание спец-приёма архетипа: открывается по нажатию на корень дерева. */
+export function ArchetypeSpecialDetails({ archetype }: { archetype: ArchetypeId }) {
+  const def = ARCHETYPES[archetype];
+  return (
+    <div>
+      <div className="flex flex-wrap items-baseline gap-x-3">
+        <span className="font-display text-[1.02rem] uppercase tracking-[0.1em] text-flamehi">{def.special.name}</span>
+        <span className="font-mono text-[0.8rem] text-mute">спец-приём · {def.name}</span>
+      </div>
+      <p className="mt-1 text-[0.95rem] leading-snug text-parch/85">{def.special.desc}</p>
+      <p className="mt-1 font-mono text-[0.82rem] text-mute">
+        В бою открывается при концентрации {SPECIAL_CONCENTRATION} и тратит {SPECIAL_CONCENTRATION}; остаток сохраняется.
+      </p>
     </div>
   );
 }
