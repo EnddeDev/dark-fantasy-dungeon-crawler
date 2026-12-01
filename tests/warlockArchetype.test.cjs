@@ -191,24 +191,6 @@ test("Короткий пакт: спец-приём открывается и �
   assert.equal(battle.playerAct(low, { type: "archetype_skill" }).p.concentration, 3, "при 3 не открывается");
 });
 
-test("Запас крови (пассив, ранг 3): 20% платы за приём копится в запас", () => {
-  const b = warlockFight([], { skillRanks: { reserve_passive: 3 } });
-  b.p.hp = b.p.maxHp;
-  const next = withRandom(0.45, () => battle.playerAct(b, { type: "weapon_skill" }));
-  const cost = Math.max(1, Math.round(b.p.maxHp * 0.03));
-  assert.equal(next.p.skillState.reserve, Math.round(cost * 0.2), "20% от платы в запасе");
-});
-
-test("Очищение пакта (эффект, ранг 1, шанс 20%): Отток снимает негативный эффект", () => {
-  const b = warlockFight([], { skillRanks: { reserve_passive: 1, reserve_tech: 1, reserve_fx: 1 } });
-  b.p.weaponSkill = { ...content.WEAPON_TECHNIQUES.pact_drain };
-  b.p.statuses.wound = 3;
-  const next = withRandom(0.1, () => battle.playerAct(b, { type: "weapon_skill" }));
-  assert.equal(next.p.statuses.wound, 0, "негативный эффект снят");
-  assert.ok(next.log.some((l) => l.text.includes("Очищение пакта")));
-
-});
-
 test("Печать проклятия (приём): проклятие и холод на 3 раунда", () => {
   const b = warlockFight([], { skillRanks: { brand_passive: 1, brand_tech: 1 } });
   b.p.weaponSkill = { ...content.WEAPON_TECHNIQUES.curse_brand };
@@ -251,11 +233,11 @@ test("Живучесть (пассив, ранг 1): при ОЗ ниже 50% у
 
 });
 
-test("ветки Колдуна: «Запас крови», «Тёмный отпечаток», «Живучесть»", () => {
+test("ветки Колдуна: «Тёмный отпечаток», «Живучесть», «Кровавый путь»", () => {
   const skills = load("archetypeSkills");
   const ids = skills.skillBranchesOf("warlock").map((x) => x.id);
-  /* «Кровавый путь» добавлен; старые ветки остаются до их описания. */
-  assert.deepEqual(ids, ["reserve", "brand", "vitality", "blood"]);
+  /* «Запас крови» убран: «Кровавый путь» заменил его. */
+  assert.deepEqual(ids, ["brand", "vitality", "blood"]);
 
 });
 

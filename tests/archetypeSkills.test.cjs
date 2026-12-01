@@ -59,11 +59,12 @@ test("очки характеристик не растут после 10 уро
 });
 
 test("дерево: шесть архетипов, три ветки по четыре узла (колдун: плюс «Кровавый путь»)", () => {
-  assert.equal(skills.SKILL_NODES.length, 85);
-  assert.equal(new Set(skills.SKILL_NODES.map((n) => n.id)).size, 85, "id узлов уникальны");
+  assert.equal(skills.SKILL_NODES.length, 81);
+  assert.equal(new Set(skills.SKILL_NODES.map((n) => n.id)).size, 81, "id узлов уникальны");
   for (const arch of archetypes.ARCHETYPE_ORDER) {
     const branches = skills.skillBranchesOf(arch).filter((b) => b.id !== "blood");
-    assert.equal(branches.length, 3, `архетип ${arch}: три ветки`);
+    /* У колдуна две обычные ветки: «Запас крови» убран, «Кровавый путь» — отдельная ветка. */
+    assert.equal(branches.length, arch === "warlock" ? 2 : 3, `архетип ${arch}: ветки`);
     for (const br of branches) {
       assert.deepEqual(br.nodes.map((n) => n.kind), ["passive", "technique", "upgrade", "effect"], br.id);
       const [passive, tech, up, fx] = br.nodes;
@@ -113,7 +114,7 @@ test("Кровавый путь: ранг не выше maxRank; снятие р
 
 test("каждый приём дерева — существующая техника оружия", () => {
   const techniques = skills.SKILL_NODES.filter((n) => n.technique).map((n) => n.technique);
-  assert.equal(techniques.length, 22, "по одному приёму на ветку; у колдуна «Кровавый путь» четыре");
+  assert.equal(techniques.length, 21, "по одному приёму на ветку; у колдуна «Кровавый путь» четыре");
   for (const id of techniques) assert.ok(content.WEAPON_TECHNIQUES[id], `техника ${id} есть`);
 });
 

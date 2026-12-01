@@ -1958,13 +1958,13 @@ function armorShareNow(b: BattleState, ws: WeaponSkillDef): number {
   }
   return 0.5;
 }
-/** Доля лечения высасывания: Отток пакта (Глубокий отток) и Реприза души (×бонус Живучести при ОЗ ниже 50%). */
+/** Доля лечения высасывания: Отток пакта — 25%, Реприза души (×бонус Живучести при ОЗ ниже 50%). */
 function leechShareNow(b: BattleState, ws: WeaponSkillDef): number {
   if (ws.id === "soul_reprise") {
     const bonus = skOn(b, "vitality_tech") && b.p.hp < b.p.maxHp * 0.5 ? 1 + skv(b, "vitality_passive", "pct") / 100 : 1;
     return 0.35 * bonus;
   }
-  return skOn(b, "reserve_up") ? skv(b, "reserve_up", "pct") / 100 : 0.25;
+  return 0.25;
 }
 /** Перо: +% магического урона за созданные в бою свитки, до предела. */
 function quillBonusNow(b: BattleState): number {
@@ -1982,17 +1982,6 @@ function markEchoDue(b: BattleState, crit: boolean): boolean {
   return Math.random() < skv(b, "mark_fx", "chance") / 100;
 }
 /** Снимает один негативный эффект с героя (первый по порядку). */
-function clearOneHeroNegative(b: BattleState): boolean {
-  const keys = HERO_NEGATIVE_KEYS;
-  const st = b.p.statuses as unknown as Record<string, number>;
-  for (const k of keys) {
-    if ((st[k] ?? 0) > 0) {
-      st[k] = 0;
-      return true;
-    }
-  }
-  return false;
-}
 function rageBonus(b: BattleState): number {
   const steps = Math.min(10, Math.floor(missingHpRatio(b) * 10));
   return (effectPower(b, "rage") / 100) * steps + (b.p.statuses.rage > 0 ? ((b.p.statuses.rageStep ?? 10) / 100) * steps : 0);
@@ -5255,11 +5244,6 @@ function actInternal(b0: BattleState, a: PlayerAction, takeTurn: boolean): Battl
           b.p.hp = Math.max(1, b.p.hp - cost);
           if (b.p.hp < hpBeforePact) push(b, `Плата пакта: −${hpBeforePact - b.p.hp} ОЗ.`, "p");
           bloodSkinBarrier(b, hpBeforePact - b.p.hp);
-          /* Запас крови (пассив): часть платы копится, не больше 20% макс. ОЗ. */
-          if (skOn(b, "reserve_passive")) {
-            const cap = Math.round(b.p.maxHp * 0.2);
-            sks(b, "reserve", Math.min(cap, skc(b, "reserve") + Math.round((cost * skv(b, "reserve_passive", "pct")) / 100)));
-          }
           if (skOn(b, "vitality_fx")) sks(b, "pactFree", 1);
         }
       }
@@ -5504,15 +5488,6 @@ function actInternal(b0: BattleState, a: PlayerAction, takeTurn: boolean): Battl
         push(b, `${b.enemy.def.name}: кровотечение снято Оттоком пакта.`, "p");
       }
       if (skOn(b, "blood_p2") && b.enemy.hp > 0) applyBleedStacks(b, skv(b, "blood_p2", "stacks"));
-      /* Отток пакта (дерево): весь запас уходит в лечение; Запас тратится. Очищение пакта снимает 1 негативный эффект. */
-      if (ws.id === "pact_drain" && skOn(b, "reserve_tech") && skc(b, "reserve") > 0) {
-        const heal = healPlayer(b, skc(b, "reserve"));
-        sks(b, "reserve", 0);
-        if (heal > 0) push(b, `Запас крови: +${heal} здоровья.`, "p");
-      }
-      if (ws.id === "pact_drain" && skOn(b, "reserve_fx") && Math.random() < skv(b, "reserve_fx", "chance") / 100 && clearOneHeroNegative(b)) {
-        push(b, "Очищение пакта: снят один негативный эффект.", "p");
-      }
 
       /* Колдун: удачный приём накладывает иссушение на врага. Печать пакта лечит 12% урона таких приёмов. */
       if (b.p.archetype === "warlock" && dealtTotal > 0 && b.enemy.hp > 0) {
