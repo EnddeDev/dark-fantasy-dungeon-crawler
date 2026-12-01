@@ -72,7 +72,7 @@ test("спец-приём архетипа: название, описание �
   const { ArchetypeSpecialDetails } = load("src/components/SkillsPanel.tsx", "skills-panel-special");
   for (const id of Object.keys(ARCHETYPES)) {
     const def = ARCHETYPES[id];
-    const html = renderToStaticMarkup(React.createElement(ArchetypeSpecialDetails, { archetype: id }));
+    const html = renderToStaticMarkup(React.createElement(ArchetypeSpecialDetails, { archetype: id, cost: 5 }));
     assert.ok(html.includes(def.special.name), `${id}: название спец-приёма`);
     assert.ok(html.includes(def.special.desc), `${id}: описание спец-приёма`);
     assert.ok(html.includes("концентрации 5"), `${id}: условие открытия`);

@@ -37,8 +37,18 @@ export interface SkillNodeDef {
   values: SkillValues;
   /** Для приёма: id техники оружия из `TECHNIQUE_POOL`. */
   technique?: string;
+  /** Максимальный ранг узла: по умолчанию SKILL_RANK_MAX; у глубоких узлов ветки «Кровавый путь» меньше. */
+  maxRank: number;
   /** Узел, который должен быть открыт (ранг ≥ 1) до этого. */
   requires: string | null;
+  /** Несколько родителей: открыты все (сходимость). Если задано, `requires` не используется. */
+  requiresAll?: string[];
+}
+
+/** Родители узла: все должны быть открыты (ранг ≥ 1). */
+export function skillParentIds(node: SkillNodeDef): string[] {
+  if (node.requiresAll) return node.requiresAll;
+  return node.requires ? [node.requires] : [];
 }
 
 export interface SkillBranchDef {
@@ -83,6 +93,7 @@ function buildBranch(init: BranchInit): SkillBranchDef {
     name: n.name,
     desc: n.desc,
     values: n.values ?? {},
+    maxRank: SKILL_RANK_MAX,
     requires,
     ...(technique ? { technique } : {}),
   });
@@ -258,7 +269,49 @@ const BRANCH_INITS: BranchInit[] = [
   },
 ];
 
-export const SKILL_BRANCHES: SkillBranchDef[] = BRANCH_INITS.map(buildBranch);
+/**
+ * Кровавый путь (колдун): три под-ветки сходятся в «Призыве пакта».
+ * Порядок узлов — от предка к потомку (миграция и сброс рангов на это опираются).
+ * Ранги: вход ветки — макс. 3 (или 2 у «Кровавой кожи»), глубже — 2, спец — 1; приёмы — 1.
+ */
+const BLOOD_NODES: SkillNodeDef[] = [
+  { id: "blood_p1", branch: "blood", archetype: "warlock", kind: "passive", maxRank: 3, requires: null, name: "Клятва после крови",
+    desc: "Обычная атака снимает 3% макс. ОЗ и даёт {chance}% шанс наложить кровотечение (1 стак).", values: { chance: [20, 40, 60] } },
+  { id: "blood_p2", branch: "blood", archetype: "warlock", kind: "passive", maxRank: 3, requires: null, name: "Цена крови",
+    desc: "После приёма накладывает кровотечение: {stacks} стак(а).", values: { stacks: [1, 2, 3] } },
+  { id: "blood_p5", branch: "blood", archetype: "warlock", kind: "passive", maxRank: 3, requires: null, name: "Кровавая кожа",
+    desc: "Потраченное здоровье создаёт магический барьер: {share}% от потраченного.", values: { share: [50, 75, 100] } },
+  { id: "blood_n1", branch: "blood", archetype: "warlock", kind: "passive", maxRank: 2, requires: "blood_p1", name: "Иссушающий след",
+    desc: "Обычная атака иссушает врага на {rounds} раунд(а). Если на враге есть кровотечение, +1 раунд.", values: { rounds: [1, 2, 2] } },
+  { id: "blood_p3", branch: "blood", archetype: "warlock", kind: "passive", maxRank: 2, requires: "blood_p1", name: "Удар еретика",
+    desc: "Если на враге есть кровотечение, обычная атака накладывает {stacks} стак кровотечения.", values: { stacks: [1, 2, 2] } },
+  { id: "blood_n2", branch: "blood", archetype: "warlock", kind: "passive", maxRank: 2, requires: "blood_p2", name: "Густая кровь",
+    desc: "Приём по врагу с иссушением наносит +{pct}% урона.", values: { pct: [10, 20, 20] } },
+  { id: "blood_p4", branch: "blood", archetype: "warlock", kind: "passive", maxRank: 2, requires: "blood_p2", name: "Возврат пакта",
+    desc: "Восстанавливает {heal}% урона, нанесённого «Отток пакта».", values: { heal: [10, 20, 20] } },
+  { id: "blood_t1", branch: "blood", archetype: "warlock", kind: "technique", maxRank: 1, requires: "blood_p3", name: "Клятва крови",
+    desc: "Урон оружия. Снимает 25% текущего здоровья; атака +25% на 3 хода.", technique: "blood_oath", values: {} },
+  { id: "blood_t2", branch: "blood", archetype: "warlock", kind: "technique", maxRank: 1, requires: "blood_p4", name: "Отток пакта",
+    desc: "Урон оружия. Снимает кровотечение с врага. Половина урона магическая; «Возврат пакта» повышает её. Стоит 5% макс. ОЗ.", technique: "pact_drain", values: {} },
+  { id: "blood_p6", branch: "blood", archetype: "warlock", kind: "passive", maxRank: 2, requires: "blood_p5", name: "Жертвенная броня",
+    desc: "Когда враг снимает твой барьер, лечишься на {heal}% макс. барьера, и враг пропускает свой следующий ход.", values: { heal: [20, 30, 30] } },
+  { id: "blood_t3", branch: "blood", archetype: "warlock", kind: "technique", maxRank: 1, requires: "blood_p6", name: "Кровяной покров",
+    desc: "Барьер на 2 хода, величина — удвоенный ИНТ. Стоит 5% макс. ОЗ.", technique: "blood_veil", values: {} },
+  { id: "blood_t4", branch: "blood", archetype: "warlock", kind: "technique", maxRank: 1, requires: null, requiresAll: ["blood_t1", "blood_t2", "blood_t3"], name: "Призыв пакта",
+    desc: "Не тратит концентрацию, даёт 2 концентрации. Стоит 15% макс. ОЗ. Перезарядка 1 раунд.", technique: "pact_call", values: {} },
+  { id: "blood_p7", branch: "blood", archetype: "warlock", kind: "passive", maxRank: 1, requires: "blood_t4", name: "Короткий пакт",
+    desc: "«Жертвенный пакт» тратит 4 концентрации вместо 5. Следующая атака с 100% шансом накладывает 2 стака кровотечения.", values: {} },
+];
+
+const BLOOD_BRANCH: SkillBranchDef = {
+  id: "blood",
+  archetype: "warlock",
+  name: "Кровавый путь",
+  desc: "Кровотечение, иссушение и барьер из потраченной крови. Три под-ветки сходятся в «Призыве пакта».",
+  nodes: BLOOD_NODES,
+};
+
+export const SKILL_BRANCHES: SkillBranchDef[] = [...BRANCH_INITS.map(buildBranch), BLOOD_BRANCH];
 
 export const SKILL_NODES: SkillNodeDef[] = SKILL_BRANCHES.flatMap((b) => b.nodes);
 
@@ -290,14 +343,15 @@ export function skillPointsAvailable(player: Pick<Player, "level" | "skillRanks"
 }
 
 export function skillRankOf(player: Pick<Player, "skillRanks">, nodeId: string): number {
-  return Math.max(0, Math.min(SKILL_RANK_MAX, player.skillRanks?.[nodeId] ?? 0));
+  const cap = skillNodeById(nodeId)?.maxRank ?? SKILL_RANK_MAX;
+  return Math.max(0, Math.min(cap, player.skillRanks?.[nodeId] ?? 0));
 }
 
 /** Число узла по рангу: 0, если узел не открыт. */
 export function skillNum(ranks: Record<string, number> | undefined, nodeId: string, key: string): number {
-  const rank = Math.max(0, Math.min(SKILL_RANK_MAX, ranks?.[nodeId] ?? 0));
-  if (rank === 0) return 0;
   const node = skillNodeById(nodeId);
+  const rank = Math.max(0, Math.min(node?.maxRank ?? SKILL_RANK_MAX, ranks?.[nodeId] ?? 0));
+  if (rank === 0) return 0;
   const row = node?.values[key];
   return row ? row[rank - 1] : 0;
 }
@@ -310,11 +364,11 @@ export function skillNum(ranks: Record<string, number> | undefined, nodeId: stri
 export function setSkillRank(player: Player, nodeId: string, rank: number): Player {
   const node = skillNodeById(nodeId);
   if (!node || node.archetype !== player.archetype) return player;
-  if (!Number.isInteger(rank) || rank < 0 || rank > SKILL_RANK_MAX) return player;
+  if (!Number.isInteger(rank) || rank < 0 || rank > node.maxRank) return player;
   const current = skillRankOf(player, nodeId);
   if (rank === current) return player;
   if (rank > current) {
-    if (node.requires && skillRankOf(player, node.requires) < 1) return player;
+    if (skillParentIds(node).some((p) => skillRankOf(player, p) < 1)) return player;
     if (skillPointsAvailable(player) < rank - current) return player;
     return { ...player, skillRanks: { ...(player.skillRanks ?? {}), [nodeId]: rank } };
   }
@@ -325,7 +379,7 @@ export function setSkillRank(player: Player, nodeId: string, rank: number): Play
     while (changed) {
       changed = false;
       for (const other of SKILL_NODES) {
-        if (other.requires && dropped.has(other.requires) && !dropped.has(other.id)) {
+        if (skillParentIds(other).some((p) => dropped.has(p)) && !dropped.has(other.id)) {
           dropped.add(other.id);
           changed = true;
         }

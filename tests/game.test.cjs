@@ -2047,6 +2047,7 @@ test("warlock: skill damage, cooldown reduction and lifesteal", () => {
   const b = freshBattle(p, 1);
   b.queue = ["p", "e"]; b.idx = 0;
   b.p.gearEffects.push("skill_damage", "skill_cd", "skill_vamp", "skill_scale");
+  b.p.weaponSkill = { ...content.WEAPON_TECHNIQUES.pact_drain }; // пул скипетра теперь шире; проверяем Отток
   b.p.hp = Math.floor(b.p.maxHp * 0.5);
   const rnd = Math.random; Math.random = () => 0.45;
   b.p.concentration = 5; // приём требует концентрацию
@@ -3470,7 +3471,7 @@ test("каждый приём оружия выпадает вместе с пр
   }
   const missing = Object.keys(techniques).filter((id) => !seen.has(id));
   assert.deepEqual(missing, [], `приёмы не выпадают: ${missing.join(", ")}`);
-  assert.equal(Object.keys(techniques).length, 53, "34 новых + архетипные + Жатва бездны");
+  assert.equal(Object.keys(techniques).length, 56, "34 новых + архетипные + Жатва бездны + Кровавый путь (3)");
 });
 
 test("приём всегда считает от той характеристики, которую требует предмет", () => {

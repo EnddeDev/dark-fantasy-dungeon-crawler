@@ -1,4 +1,4 @@
-import { SKILL_NODES, SKILL_RANK_MAX, skillNodeById } from "./archetypeSkills";
+import { SKILL_NODES, SKILL_RANK_MAX, skillNodeById, skillParentIds } from "./archetypeSkills";
 
 /**
  * Переименованные id архетипов, рубежей, спец-приёмов и предметов.
@@ -39,7 +39,7 @@ export function migrateSkillRanks(
   /* SKILL_NODES идёт по порядку ветки: предок всегда раньше потомка. */
   for (const node of SKILL_NODES) {
     if (node.archetype !== archetype || !out[node.id]) continue;
-    if (node.requires && !out[node.requires]) delete out[node.id];
+    if (skillParentIds(node).some((parent) => !out[parent])) delete out[node.id];
   }
   return out;
 }

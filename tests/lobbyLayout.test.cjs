@@ -128,7 +128,7 @@ test("навыки: каждая ветка — отдельная строка"
     player: makePlayer({ archetype: "barbarian", level: 8, skillRanks: {} }), onRank: noop,
   }));
   /* Дерево как на картинке: корень сверху, три ветки-колонки рядом, узлы цепочкой с линиями. */
-  assert.ok(html.includes("grid-cols-3"), "ветки колонками в ряд, от корня");
+  assert.ok(html.includes("items-start justify-center"), "ветки колонками в ряд, от корня");
   assert.ok(!html.includes('class="mt-3 flex flex-col gap-3"'), "не списком строк");
   assert.ok((html.match(/grid-cols-2/g) || []).length === 3, "у каждой ветки два потомка приёма рядом");
 });

@@ -58,11 +58,11 @@ test("очки характеристик не растут после 10 уро
   assert.equal(at11.player.statPoints, 0, "после 10 уровня очки характеристик не начисляются");
 });
 
-test("дерево: шесть архетипов, три ветки по четыре узла: пассив → приём → усиление и эффект", () => {
-  assert.equal(skills.SKILL_NODES.length, 72);
-  assert.equal(new Set(skills.SKILL_NODES.map((n) => n.id)).size, 72, "id узлов уникальны");
+test("дерево: шесть архетипов, три ветки по четыре узла (колдун: плюс «Кровавый путь»)", () => {
+  assert.equal(skills.SKILL_NODES.length, 85);
+  assert.equal(new Set(skills.SKILL_NODES.map((n) => n.id)).size, 85, "id узлов уникальны");
   for (const arch of archetypes.ARCHETYPE_ORDER) {
-    const branches = skills.skillBranchesOf(arch);
+    const branches = skills.skillBranchesOf(arch).filter((b) => b.id !== "blood");
     assert.equal(branches.length, 3, `архетип ${arch}: три ветки`);
     for (const br of branches) {
       assert.deepEqual(br.nodes.map((n) => n.kind), ["passive", "technique", "upgrade", "effect"], br.id);
@@ -76,9 +76,44 @@ test("дерево: шесть архетипов, три ветки по чет
   }
 });
 
+test("Кровавый путь: 9 пассивок, 4 приёма, сходимость в Призыве пакта, ранги по узлам", () => {
+  const blood = skills.skillBranchById("blood");
+  assert.ok(blood, "ветка есть");
+  assert.equal(blood.archetype, "warlock");
+  assert.equal(blood.nodes.filter((n) => n.kind === "passive").length, 9);
+  assert.equal(blood.nodes.filter((n) => n.kind === "technique").length, 4);
+  const byId = Object.fromEntries(blood.nodes.map((n) => [n.id, n]));
+  assert.deepEqual(skills.skillParentIds(byId.blood_t4), ["blood_t1", "blood_t2", "blood_t3"], "T4 требует все три под-ветки");
+  assert.equal(byId.blood_p1.maxRank, 3);
+  assert.equal(byId.blood_p3.maxRank, 2);
+  assert.equal(byId.blood_p7.maxRank, 1);
+  assert.equal(byId.blood_t1.maxRank, 1);
+  assert.equal(skills.skillParentIds(byId.blood_p7)[0], "blood_t4", "Короткий пакт после Призыва");
+});
+
+test("Кровавый путь: сходимость — T4 открывается, только когда открыты T1, T2 и T3", () => {
+  const base = hero({ level: 15, archetype: "warlock", skillRanks: {} });
+  const ranks = (ids) => ids.reduce((p, id) => skills.setSkillRank(p, id, 1), base);
+  const onlyTwo = ranks(["blood_p1", "blood_p3", "blood_t1", "blood_p2", "blood_p4"]);
+  assert.equal(skills.setSkillRank(onlyTwo, "blood_t4", 1), onlyTwo, "без T2 и T3 Призыв закрыт");
+  const three = ranks(["blood_p1", "blood_p3", "blood_t1", "blood_p2", "blood_p4", "blood_t2", "blood_p5", "blood_p6", "blood_t3"]);
+  const open = skills.setSkillRank(three, "blood_t4", 1);
+  assert.equal(skills.skillRankOf(open, "blood_t4"), 1, "с тремя под-ветками Призыв открыт");
+});
+
+test("Кровавый путь: ранг не выше maxRank; снятие родителя сбрасывает сходящийся узел", () => {
+  const base = hero({ level: 15, archetype: "warlock", skillRanks: {} });
+  const p1 = skills.setSkillRank(base, "blood_p1", 3);
+  assert.equal(skills.skillRankOf(p1, "blood_p1"), 3);
+  const p3 = skills.setSkillRank(p1, "blood_p3", 2);
+  assert.equal(skills.setSkillRank(p3, "blood_p3", 3), p3, "у узла макс 2");
+  const cleared = skills.setSkillRank(p3, "blood_p1", 0);
+  assert.equal(skills.skillRankOf(cleared, "blood_p3"), 0, "потомок сбрасывается вместе с родителем");
+});
+
 test("каждый приём дерева — существующая техника оружия", () => {
   const techniques = skills.SKILL_NODES.filter((n) => n.technique).map((n) => n.technique);
-  assert.equal(techniques.length, 18, "по одному приёму на ветку");
+  assert.equal(techniques.length, 22, "по одному приёму на ветку; у колдуна «Кровавый путь» четыре");
   for (const id of techniques) assert.ok(content.WEAPON_TECHNIQUES[id], `техника ${id} есть`);
 });
 

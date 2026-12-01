@@ -18,7 +18,7 @@ import {
 import { GEAR_EFFECTS, effectDetail } from "../game/gearEffects";
 import { MONSTER_RACE_META, MONSTER_TYPE_META, WEAKNESS_STEP, raceTraits } from "../game/monsters";
 import { MONSTER_RULES } from "../game/monsterRules";
-import { STAT_META, armorSkillDesc, epicSkillDesc } from "../game/content";
+import { STAT_META, armorSkillDesc, epicSkillDesc, weaponTechniqueDesc } from "../game/content";
 import { ARCHETYPES } from "../game/archetypes";
 import {
   ENEMY_COOLDOWN_MOVES,
@@ -1063,7 +1063,7 @@ export function BattleView({
                               )}
                               <span className="font-mono text-[0.82rem] text-mute">({t.source ?? b.p.weaponName})</span>
                             </span>
-                            <span className="block text-[0.89rem] leading-snug text-mute">{t.desc}</span>
+                            <span className="block text-[0.89rem] leading-snug text-mute">{weaponTechniqueDesc(t, b.p.skillRanks)}</span>
                           </span>
                           <span className={`shrink-0 font-mono text-[0.84rem] ${!intOk ? "text-rubric" : cd > 0 ? "text-mute" : "text-verd"}`}>
                             {!intOk ? `нужен ИНТ ${req}` : cd > 0 ? `перезар. ${cd} р.` : "готово"}
