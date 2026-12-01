@@ -1,4 +1,4 @@
-import { SPECIAL_CONCENTRATION, attackStaminaCost, techCdOf, techniqueStaminaCost, type BattleState } from "./battle";
+import { attackStaminaCost, specialConcentrationCost, techCdOf, techniqueStaminaCost, type BattleState } from "./battle";
 import { STAMINA_BY_WEIGHT, STAMINA_TECHNIQUE_EXTRA } from "./stamina";
 
 /**
@@ -23,7 +23,7 @@ export function skillReadiness(b: BattleState, myTurn: boolean, feared: boolean)
   const conc = b.p.concentration;
   const sealed = b.p.statuses.sealSkills > 0;
 
-  const special = canAct && conc >= SPECIAL_CONCENTRATION && !sealed;
+  const special = canAct && conc >= specialConcentrationCost(b.p.archetype, b.p.skillRanks) && !sealed;
 
   /* Готов любой приём героя: хватает ИНТ, он не на перезарядке и есть выносливость на его стоимость. */
   const wsReady = b.p.techniques.some((t) =>

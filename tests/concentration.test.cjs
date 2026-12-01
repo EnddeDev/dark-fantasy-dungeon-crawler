@@ -178,21 +178,14 @@ test("дуэлянт: ответный залп — контратака по в
   assert.equal(next.p.stamina, b.p.stamina, "спец-приём не тратит выносливость");
 });
 
-test("колдун: здоровье становится ровно 50% и герой неуязвим на 1 ход", () => {
+test("колдун: Жертвенный пакт ставит здоровье ровно на 50%, без неуязвимости; концентрация списана", () => {
   const b = fightFor({ archetype: "warlock" });
   b.p.concentration = 5;
   b.p.hp = b.p.maxHp;
   const next = battle.playerAct(b, { type: "archetype_skill" });
-  /* Иссушение пакта сразу даёт первый тик (6% ОЗ врага, 500) и лечит героя на него: ровно 50% плюс этот тик. */
-  const firstDrainTick = Math.round(500 * 0.06);
-  assert.equal(next.p.hp, Math.round(b.p.maxHp / 2) + firstDrainTick);
-  assert.equal(next.p.statuses.invulnerable, 1);
+  assert.equal(next.p.hp, Math.round(b.p.maxHp / 2));
+  assert.equal(next.p.statuses.invulnerable ?? 0, 0, "неуязвимости нет");
   assert.equal(next.p.concentration, 0);
-
-  const hitBefore = next.p.hp;
-  const enemyTurn = withRandom(0.45, () => battle.enemyStep({ ...next, idx: 1, queue: ["p", "e"] }));
-  /* Иссушение Жертвенного пакта тоже тикает в ход врага и лечит героя: проверяем, что удар не прошёл (ОЗ не падают). */
-  assert.ok(enemyTurn.p.hp >= hitBefore, "удар врага не проходит");
 });
 
 test("архимаг: 2 временных свитка, один сразу применён, второй остаётся временным", () => {

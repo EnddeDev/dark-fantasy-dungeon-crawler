@@ -151,12 +151,44 @@ test("Владыка пакта: урон приёмов +30%, пока ОЗ г�
   assert.ok(dmgHurt >= dmg(plain), "без Владыки раненый герой бьёт слабее");
 });
 
-test("Жертвенный пакт: иссушение на 3 раунда, концентрация списана", () => {
+test("Жертвенный пакт: здоровье ровно 50% макс., без неуязвимости и иссушения; концентрация списана", () => {
   const b = warlockFight();
   b.p.concentration = 5;
+  b.p.hp = b.p.maxHp;
   const next = withRandom(0.45, () => battle.playerAct(b, { type: "archetype_skill" }));
-  assert.equal(next.enemy.statuses.drainRounds, 2, "3 хода: первый тик сразу, осталось 2");
+  assert.equal(next.p.hp, Math.round(b.p.maxHp * 0.5), "снижает до половины");
+  assert.equal(next.p.statuses.invulnerable ?? 0, 0, "неуязвимости нет");
+  assert.equal(next.enemy.statuses.drainRounds ?? 0, 0, "иссушения нет");
   assert.equal(next.p.concentration, 0);
+});
+
+test("Жертвенный пакт поднимает здоровье, если было ниже половины", () => {
+  const b = warlockFight();
+  b.p.concentration = 5;
+  b.p.hp = Math.max(1, Math.round(b.p.maxHp * 0.2));
+  const next = withRandom(0.45, () => battle.playerAct(b, { type: "archetype_skill" }));
+  assert.equal(next.p.hp, Math.round(b.p.maxHp * 0.5));
+});
+
+test("Цены приёмов «Кровавого пути»: Клятва 25% ОЗ, Покров 5%, Призыв 15%, Отток 5% только с узлом", () => {
+  assert.deepEqual(battle.pactTechCost({}, "blood_oath"), { share: 0.25, of: "current" });
+  assert.deepEqual(battle.pactTechCost({}, "blood_veil"), { share: 0.05, of: "max" });
+  assert.deepEqual(battle.pactTechCost({}, "pact_call"), { share: 0.15, of: "max" });
+  assert.equal(battle.pactTechCost({}, "pact_drain").share, 0.03, "Отток без узла — старая плата 3%");
+  assert.equal(battle.pactTechCost({ blood_t2: 1 }, "pact_drain").share, 0.05, "Отток с узлом — 5%");
+});
+
+test("Короткий пакт: спец-приём открывается и тратит 4 концентрации", () => {
+  assert.equal(battle.specialConcentrationCost("warlock", {}), 5);
+  assert.equal(battle.specialConcentrationCost("warlock", { blood_p7: 1 }), 4);
+  assert.equal(battle.specialConcentrationCost("barbarian", { blood_p7: 1 }), 5, "чужой архетип не меняется");
+  const b = warlockFight([], { skillRanks: { blood_p7: 1 } });
+  b.p.concentration = 4;
+  const next = withRandom(0.45, () => battle.playerAct(b, { type: "archetype_skill" }));
+  assert.equal(next.p.concentration, 0, "4 списаны");
+  const low = warlockFight([], { skillRanks: { blood_p7: 1 } });
+  low.p.concentration = 3;
+  assert.equal(battle.playerAct(low, { type: "archetype_skill" }).p.concentration, 3, "при 3 не открывается");
 });
 
 test("Запас крови (пассив, ранг 3): 20% платы за приём копится в запас", () => {
@@ -222,6 +254,229 @@ test("Живучесть (пассив, ранг 1): при ОЗ ниже 50% у
 test("ветки Колдуна: «Запас крови», «Тёмный отпечаток», «Живучесть»", () => {
   const skills = load("archetypeSkills");
   const ids = skills.skillBranchesOf("warlock").map((x) => x.id);
-  assert.deepEqual(ids, ["reserve", "brand", "vitality"]);
+  /* «Кровавый путь» добавлен; старые ветки остаются до их описания. */
+  assert.deepEqual(ids, ["reserve", "brand", "vitality", "blood"]);
 
+});
+
+/* ── Кровавый путь: группа 2 (урон) ── */
+
+test("Клятва после крови: обычная атака платит 3% макс. ОЗ, не ниже 1", () => {
+  const b = warlockFight([], { skillRanks: { blood_p1: 1 } });
+  b.p.hp = b.p.maxHp;
+  const next = withRandom(0.99, () => battle.playerAct(b, { type: "attack", kind: "normal" }));
+  assert.equal(next.p.hp, b.p.maxHp - Math.round(b.p.maxHp * 0.03), "плата 3% макс. ОЗ");
+});
+
+test("Клятва после крови: шанс кровотечения 20% (ранг 1) — при удаче 1 стак", () => {
+  const b = warlockFight([], { skillRanks: { blood_p1: 1 } });
+  const hit = withRandom(0.1, () => battle.playerAct(b, { type: "attack", kind: "normal" }));
+  assert.equal(hit.enemy.statuses.bleed > 0, true, "кровотечение наложено");
+  assert.equal(hit.enemy.statuses.bleedStacks, 1, "один стак");
+  const miss = withRandom(0.99, () => battle.playerAct(b, { type: "attack", kind: "normal" }));
+  assert.equal(miss.enemy.statuses.bleed ?? 0, 0, "без удачи кровотечения нет");
+});
+
+test("Удар еретика: при кровотечении на враге обычная атака даёт стаки (ранг 2 — 2 стака)", () => {
+  const b = warlockFight([], { skillRanks: { blood_p1: 1, blood_p3: 2 } });
+  b.enemy.statuses.bleed = 3;
+  b.enemy.statuses.bleedStacks = 1;
+  b.enemy.statuses.bleedTick = 5;
+  const next = withRandom(0.99, () => battle.playerAct(b, { type: "attack", kind: "normal" }));
+  assert.equal(next.enemy.statuses.bleedStacks, 3, "2 новых стака к 1 старому");
+});
+
+test("Иссушающий след: обычная атака иссушает врага на 1 раунд; +1 при кровотечении", () => {
+  const b = warlockFight([], { skillRanks: { blood_p1: 1, blood_n1: 1 } });
+  /* Иссушение: первый тик сразу, в конце действия осталось раундов = число минус тик. */
+  const plain = withRandom(0.99, () => battle.playerAct(b, { type: "attack", kind: "normal" }));
+  assert.equal(plain.enemy.statuses.drainRounds, 0, "1 раунд: тик сразу, без остатка");
+  const b2 = warlockFight([], { skillRanks: { blood_p1: 1, blood_n1: 1 } });
+  b2.enemy.statuses.bleed = 3;
+  b2.enemy.statuses.bleedStacks = 1;
+  b2.enemy.statuses.bleedTick = 5;
+  const bled = withRandom(0.99, () => battle.playerAct(b2, { type: "attack", kind: "normal" }));
+  assert.equal(bled.enemy.statuses.drainRounds, 1, "2 раунда: тик сразу, остаётся 1");
+});
+
+test("Цена крови: после приёма кровотечение 1/2/3 стака", () => {
+  for (const rank of [1, 2, 3]) {
+    const b = warlockFight([], { skillRanks: { blood_p2: rank } });
+    b.p.weaponSkill = { ...content.WEAPON_TECHNIQUES.blood_veil };
+    b.p.concentration = 5;
+    const next = withRandom(0.99, () => battle.playerAct(b, { type: "weapon_skill" }));
+    assert.equal(next.enemy.statuses.bleedStacks, rank, `ранг ${rank}: ${rank} стак(а)`);
+  }
+});
+
+test("Возврат пакта: Отток без своего лечения; P4 лечит долю урона и повышает магическую часть", () => {
+  const b = warlockFight([], { skillRanks: { blood_p2: 1, blood_p4: 1, blood_t2: 1 } });
+  b.p.weaponSkill = { ...content.WEAPON_TECHNIQUES.pact_drain };
+  b.p.concentration = 5;
+  b.p.hp = Math.floor(b.p.maxHp * 0.5);
+  const before = b.p.hp;
+  const next = withRandom(0.45, () => battle.playerAct(b, { type: "weapon_skill" }));
+  assert.ok(next.log.some((l) => l.text.includes("магическая часть")), "есть магическая часть удара");
+  assert.ok(next.log.some((l) => l.text.includes("Возврат пакта: +")), "Возврат пакта лечит героя");
+  assert.ok(next.p.hp > before - Math.round(b.p.maxHp * 0.03), "итог по ОЗ выше платы");
+});
+
+test("Густая кровь: приём по иссушенному врагу сильнее (N2 ранг 2 → +20%)", () => {
+  const plainFight = warlockFight([], {});
+  plainFight.p.weaponSkill = { ...content.WEAPON_TECHNIQUES.blood_oath };
+  plainFight.p.concentration = 5;
+  const plain = withRandom(0.45, () => battle.playerAct(plainFight, { type: "weapon_skill" }));
+  const drained = warlockFight([], { skillRanks: { blood_n2: 2 } });
+  drained.p.weaponSkill = { ...content.WEAPON_TECHNIQUES.blood_oath };
+  drained.p.concentration = 5;
+  drained.enemy.statuses.drainRounds = 2;
+  drained.enemy.statuses.drainTick = 1;
+  const boosted = withRandom(0.45, () => battle.playerAct(drained, { type: "weapon_skill" }));
+  assert.ok(boosted.enemy.hp < plain.enemy.hp, "урон по иссушенному врагу больше");
+});
+
+test("Клятва крови: снимает 25% текущего ОЗ, следующая атака +25% на 3 хода", () => {
+  const b = warlockFight([], { skillRanks: { blood_t1: 1 } });
+  b.p.hp = Math.floor(b.p.maxHp * 0.8);
+  const hpNow = b.p.hp;
+  b.p.concentration = 5;
+  b.p.weaponSkill = { ...content.WEAPON_TECHNIQUES.blood_oath };
+  const cast = withRandom(0.45, () => battle.playerAct(b, { type: "weapon_skill" }));
+  assert.ok(cast.log.some((l) => l.text === `Плата пакта: −${Math.round(hpNow * 0.25)} ОЗ.`), "плата 25% текущего ОЗ");
+  assert.equal(cast.p.statuses.bloodOathTurns, 3, "баф на 3 хода");
+  const plainFight = warlockFight([], {});
+  plainFight.p.statuses = { ...plainFight.p.statuses, bloodOathTurns: 0 };
+  const plainHit = withRandom(0.45, () => battle.playerAct(plainFight, { type: "attack" }));
+  const buffed = warlockFight([], {});
+  buffed.p.statuses = { ...buffed.p.statuses, bloodOathTurns: 3 };
+  const buffedHit = withRandom(0.45, () => battle.playerAct(buffed, { type: "attack" }));
+  const plainDmg = plainFight.enemy.hp - plainHit.enemy.hp;
+  const buffedDmg = buffed.enemy.hp - buffedHit.enemy.hp;
+  assert.ok(buffedDmg > plainDmg, `атака с клятвой сильнее: ${buffedDmg} > ${plainDmg}`);
+});
+
+test("Кровяной покров: без урона, барьер 2×ИНТ на 2 хода", () => {
+  const b = warlockFight([], { skillRanks: { blood_t3: 1 } });
+  b.p.concentration = 5;
+  b.p.weaponSkill = { ...content.WEAPON_TECHNIQUES.blood_veil };
+  const next = withRandom(0.45, () => battle.playerAct(b, { type: "weapon_skill" }));
+  assert.equal(next.enemy.hp, b.enemy.hp, "урона нет");
+  assert.equal(next.p.barrier, 2 * b.p.stats.int, "барьер 2×ИНТ");
+  assert.equal(next.p.statuses.bloodVeilTurns, 2, "на 2 хода");
+});
+
+test("Призыв пакта: не тратит концентрацию, даёт 2 концентрации, стоит 15% макс. ОЗ", () => {
+  const b = warlockFight([], { skillRanks: { blood_t4: 1 } });
+  b.p.concentration = 5;
+  b.p.hp = b.p.maxHp;
+  b.p.weaponSkill = { ...content.WEAPON_TECHNIQUES.pact_call };
+  const next = withRandom(0.45, () => battle.playerAct(b, { type: "weapon_skill" }));
+  assert.equal(next.p.concentration, 7, "5 + 2");
+  /* Иссушение пассива колдуна возвращает часть ОЗ в том же ходу, поэтому плату смотрим по записи в логе. */
+  assert.ok(next.log.some((l) => l.text === `Плата пакта: −${Math.round(b.p.maxHp * 0.15)} ОЗ.`), "плата 15% макс. ОЗ");
+});
+
+test("Призыв пакта без концентрации недоступен", () => {
+  const b = warlockFight([], { skillRanks: { blood_t4: 1 } });
+  b.p.concentration = 0;
+  b.p.weaponSkill = { ...content.WEAPON_TECHNIQUES.pact_call };
+  const next = battle.playerAct(b, { type: "weapon_skill" });
+  assert.ok(next.log.some((l) => l.text.includes("концентрации")) || next.p.hp === b.p.hp, "приём не сработал");
+  assert.equal(next.p.hp, b.p.hp, "ОЗ не списаны");
+});
+
+test("Кровавая кожа: барьер 50% от потраченного ОЗ (Кровяной покров тоже тратит)", () => {
+  const b = warlockFight([], { skillRanks: { blood_p5: 1, blood_t3: 1 } });
+  b.p.concentration = 5;
+  b.p.hp = b.p.maxHp;
+  b.p.barrier = 0;
+  b.p.weaponSkill = { ...content.WEAPON_TECHNIQUES.blood_veil };
+  const next = withRandom(0.45, () => battle.playerAct(b, { type: "weapon_skill" }));
+  const spent = b.p.maxHp - next.p.hp;
+  assert.equal(spent, Math.round(b.p.maxHp * 0.05), "5% макс. ОЗ");
+  assert.equal(next.p.barrier, 2 * b.p.stats.int + Math.round(spent * 0.5), "покров + 50% траты");
+});
+
+test("Кровавая кожа: Жертвенный пакт барьер не создаёт", () => {
+  const b = warlockFight([], { skillRanks: { blood_p5: 3 } });
+  b.p.concentration = 5;
+  b.p.hp = b.p.maxHp;
+  b.p.barrier = 0;
+  const next = battle.playerAct(b, { type: "archetype_skill" });
+  assert.equal(next.p.barrier ?? 0, 0, "барьера от пакта нет");
+});
+
+test("Кровавая кожа: самоурон Клятвы после крови создаёт барьер, ОЗ не ниже 1", () => {
+  const b = warlockFight([], { skillRanks: { blood_p1: 1, blood_p5: 2 } });
+  b.p.hp = 1;
+  b.p.barrier = 0;
+  const next = withRandom(0.99, () => battle.playerAct(b, { type: "attack", kind: "normal" }));
+  assert.equal(next.p.hp, 1, "ОЗ не ниже 1");
+  assert.equal(next.p.barrier ?? 0, 0, "траты нет — барьера нет");
+});
+
+test("Жертвенная броня: враг снял барьер — лечение и пропуск его хода", () => {
+  const b = warlockFight([], { skillRanks: { blood_p5: 1, blood_p6: 1 } });
+  b.p.hp = Math.floor(b.p.maxHp * 0.5);
+  b.p.barrier = 10;
+  b.p.barrierMax = 10;
+  const before = b.p.hp;
+  battle.absorbBarrier(b, 50);
+  assert.equal(b.p.barrier, 0, "барьер снят");
+  assert.equal(b.p.hp, before + 2, "20% от 10 макс. барьера");
+  assert.equal(b.enemy.statuses.skipTurn, 1, "враг пропустит ход");
+});
+
+test("Жертвенная броня: снятый героем барьер ничего не даёт", () => {
+  const b = warlockFight([], { skillRanks: { blood_p6: 2 } });
+  b.p.hp = Math.floor(b.p.maxHp * 0.5);
+  b.p.barrier = 10;
+  b.p.barrierMax = 10;
+  const before = b.p.hp;
+  battle.absorbBarrier(b, 50, false);
+  assert.equal(b.p.hp, before, "без лечения");
+  assert.equal(b.enemy.statuses.skipTurn ?? 0, 0, "ход врага не пропущен");
+});
+
+test("Короткий пакт: следующая атака накладывает 2 стака кровотечения", () => {
+  const b = warlockFight([], { skillRanks: { blood_p7: 1 } });
+  b.p.statuses.shortPactNext = 1;
+  const next = withRandom(0.99, () => battle.playerAct(b, { type: "attack", kind: "normal" }));
+  assert.equal(next.enemy.statuses.bleedStacks, 2, "2 стака с шансом 100%");
+  assert.equal(next.p.statuses.shortPactNext, 0, "флаг израсходован");
+});
+
+test("Отток пакта: описание меняется от узла T2 «Кровавого пути»", () => {
+  const base = content.WEAPON_TECHNIQUES.pact_drain;
+  assert.equal(content.weaponTechniqueDesc(base, {}), base.desc, "без T2 — базовое описание");
+  assert.match(content.weaponTechniqueDesc(base, {}), /лечит на 25%/, "базовое описание лечит");
+  const blood = content.weaponTechniqueDesc(base, { blood_t2: 1 });
+  assert.notEqual(blood, base.desc, "с T2 — другое описание");
+  assert.match(blood, /Снимает кровотечение/);
+  assert.doesNotMatch(blood, /лечит на 25%/, "с T2 лечения у Оттока нет");
+  const other = content.WEAPON_TECHNIQUES.blood_oath;
+  assert.equal(content.weaponTechniqueDesc(other, { blood_t2: 1 }), other.desc, "другие приёмы не меняются");
+});
+
+test("Отток пакта с T2 снимает кровотечение с врага", () => {
+  const b = warlockFight([], { skillRanks: { blood_t2: 1 } });
+  b.p.weaponSkill = { ...content.WEAPON_TECHNIQUES.pact_drain };
+  b.p.concentration = 5;
+  b.enemy.statuses.bleed = 3;
+  b.enemy.statuses.bleedStacks = 2;
+  b.enemy.statuses.bleedTick = 5;
+  const next = withRandom(0.45, () => battle.playerAct(b, { type: "weapon_skill" }));
+  assert.equal(next.enemy.statuses.bleed, 0, "кровотечение снято");
+  assert.equal(next.enemy.statuses.bleedStacks, 0, "стаки сброшены");
+});
+
+test("Цена крови после Оттока накладывает свои стаки кровотечения", () => {
+  const b = warlockFight([], { skillRanks: { blood_t2: 1, blood_p2: 2 } });
+  b.p.weaponSkill = { ...content.WEAPON_TECHNIQUES.pact_drain };
+  b.p.concentration = 5;
+  b.enemy.statuses.bleed = 3;
+  b.enemy.statuses.bleedStacks = 2;
+  b.enemy.statuses.bleedTick = 5;
+  const next = withRandom(0.45, () => battle.playerAct(b, { type: "weapon_skill" }));
+  assert.equal(next.enemy.statuses.bleedStacks, 2, "Отток снял старые, Цена крови (2) добавила новые");
 });

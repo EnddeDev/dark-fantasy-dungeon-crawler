@@ -7,12 +7,13 @@ import {
   skillPointsAvailable,
   skillPointsEarned,
   skillPointsSpent,
+  skillParentIds,
   skillRankOf,
   type SkillBranchDef,
   type SkillNodeDef,
 } from "../game/archetypeSkills";
 import { ARCHETYPES, type ArchetypeId } from "../game/archetypes";
-import { SPECIAL_CONCENTRATION } from "../game/battle";
+import { specialConcentrationCost } from "../game/battle";
 import type { Player } from "../game/types";
 import { Btn, Panel } from "./ui";
 
@@ -73,7 +74,7 @@ export function SkillsPanel({
       </p>
 
       <div className="mt-4 overflow-x-auto pb-2">
-        <div className="min-w-[700px]">
+        <div className="min-w-max">
           <div className="flex flex-col items-center">
             <button
               type="button"
@@ -90,10 +91,8 @@ export function SkillsPanel({
             <div className={`h-5 w-px ${LINE}`} />
           </div>
 
-          <div className="relative grid grid-cols-3">
-            {/* Горизонтальная линия от центра первой ветки до центра третьей. */}
-            <div className={`absolute left-[16.66%] right-[16.66%] top-0 h-px ${LINE}`} />
-            {branches.map((branch) => (
+          <div className="flex items-start justify-center">
+            {branches.map((branch, i) => (
               <BranchColumn
                 key={branch.id}
                 branch={branch}
@@ -101,6 +100,8 @@ export function SkillsPanel({
                 selected={selected}
                 onSelect={setSelected}
                 onRank={onRank}
+                isFirst={i === 0}
+                isLast={i === branches.length - 1}
               />
             ))}
           </div>
@@ -109,7 +110,10 @@ export function SkillsPanel({
 
       <div className="mt-4 border-t border-line/60 pt-3">
         {selected === ARCHETYPE_KEY ? (
-          <ArchetypeSpecialDetails archetype={player.archetype} />
+          <ArchetypeSpecialDetails
+            archetype={player.archetype}
+            cost={specialConcentrationCost(player.archetype, player.skillRanks)}
+          />
         ) : selectedNode ? (
           <NodeDetails node={selectedNode} player={player} />
         ) : (
@@ -126,23 +130,50 @@ function BranchColumn({
   selected,
   onSelect,
   onRank,
+  isFirst,
+  isLast,
 }: {
   branch: SkillBranchDef;
   player: Player;
   selected: string | null;
   onSelect: (id: string) => void;
   onRank: (nodeId: string, rank: number) => void;
+  isFirst: boolean;
+  isLast: boolean;
 }) {
-  const [passive, tech, up, fx] = branch.nodes;
   const tileProps = { player, selected, onSelect, onRank };
+  const header = (
+    <div className="text-center">
+      <div className="font-display text-[1rem] uppercase tracking-[0.1em] text-parch">{branch.name}</div>
+      <p className="mt-1 max-w-[16rem] text-[0.82rem] leading-snug text-parch/70">{branch.desc}</p>
+    </div>
+  );
   return (
-    <div className="flex flex-col items-center px-2">
+    <div className="relative flex flex-col items-center px-3">
+      {/* Горизонтальная линия между ветками: от центра первой до центра последней. */}
+      <div
+        className={`absolute top-0 h-px ${LINE}`}
+        style={{ left: isFirst ? "50%" : 0, right: isLast ? "50%" : 0 }}
+      />
       <div className={`h-5 w-px ${LINE}`} />
-      <div className="text-center">
-        <div className="font-display text-[1rem] uppercase tracking-[0.1em] text-parch">{branch.name}</div>
-        <p className="mt-1 text-[0.82rem] leading-snug text-parch/70">{branch.desc}</p>
-      </div>
+      {header}
       <div className={`h-4 w-px ${LINE}`} />
+      {branch.id === "blood" ? (
+        <BloodTree branch={branch} tileProps={tileProps} />
+      ) : (
+        <StandardBranch branch={branch} tileProps={tileProps} />
+      )}
+    </div>
+  );
+}
+
+type TileProps = { player: Player; selected: string | null; onSelect: (id: string) => void; onRank: (nodeId: string, rank: number) => void };
+
+/** Ветка из четырёх узлов: пассив → приём → два узла-потомка. */
+function StandardBranch({ branch, tileProps }: { branch: SkillBranchDef; tileProps: TileProps }) {
+  const [passive, tech, up, fx] = branch.nodes;
+  return (
+    <div className="flex flex-col items-center">
       <NodeTile node={passive} {...tileProps} />
       <div className={`h-4 w-px ${LINE}`} />
       <NodeTile node={tech} {...tileProps} />
@@ -163,6 +194,66 @@ function BranchColumn({
   );
 }
 
+/** «Кровавый путь»: три под-ветки сходятся в «Призыве пакта», за ним — «Короткий пакт». */
+function BloodTree({ branch, tileProps }: { branch: SkillBranchDef; tileProps: TileProps }) {
+  const node = (id: string): SkillNodeDef => {
+    const found = branch.nodes.find((n) => n.id === id);
+    if (!found) throw new Error(`нет узла ${id}`);
+    return found;
+  };
+  const stem = <div className={`h-4 w-px ${LINE}`} />;
+  return (
+    <div className="flex flex-col items-center">
+      <div className="flex items-start gap-6">
+        <div className="flex flex-col items-center">
+          <div className="mb-1 font-mono text-[0.7rem] uppercase tracking-wide text-mute">обычный урон</div>
+          <NodeTile node={node("blood_p1")} {...tileProps} />
+          {stem}
+          <div className="flex items-start gap-3">
+            <div className="flex flex-col items-center">
+              <NodeTile node={node("blood_p3")} {...tileProps} />
+              {stem}
+              <NodeTile node={node("blood_t1")} {...tileProps} />
+            </div>
+            <div className="flex flex-col items-center">
+              <NodeTile node={node("blood_n1")} {...tileProps} />
+            </div>
+          </div>
+        </div>
+        <div className="flex flex-col items-center">
+          <div className="mb-1 font-mono text-[0.7rem] uppercase tracking-wide text-mute">урон от приёмов</div>
+          <NodeTile node={node("blood_p2")} {...tileProps} />
+          {stem}
+          <div className="flex items-start gap-3">
+            <div className="flex flex-col items-center">
+              <NodeTile node={node("blood_p4")} {...tileProps} />
+              {stem}
+              <NodeTile node={node("blood_t2")} {...tileProps} />
+            </div>
+            <div className="flex flex-col items-center">
+              <NodeTile node={node("blood_n2")} {...tileProps} />
+            </div>
+          </div>
+        </div>
+        <div className="flex flex-col items-center">
+          <div className="mb-1 font-mono text-[0.7rem] uppercase tracking-wide text-mute">защита</div>
+          <NodeTile node={node("blood_p5")} {...tileProps} />
+          {stem}
+          <NodeTile node={node("blood_p6")} {...tileProps} />
+          {stem}
+          <NodeTile node={node("blood_t3")} {...tileProps} />
+        </div>
+      </div>
+      {/* Сходимость: три приёма ведут к одному «Призыву пакта». */}
+      <div className={`h-px w-[70%] ${LINE}`} />
+      {stem}
+      <NodeTile node={node("blood_t4")} {...tileProps} />
+      {stem}
+      <NodeTile node={node("blood_p7")} {...tileProps} />
+    </div>
+  );
+}
+
 function NodeTile({
   node,
   player,
@@ -177,9 +268,9 @@ function NodeTile({
   onRank: (nodeId: string, rank: number) => void;
 }) {
   const rank = skillRankOf(player, node.id);
-  const parentOpen = !node.requires || skillRankOf(player, node.requires) >= 1;
+  const parentOpen = skillParentIds(node).every((p) => skillRankOf(player, p) >= 1);
   const free = skillPointsAvailable(player);
-  const canUp = parentOpen && rank < SKILL_RANK_MAX && free >= 1;
+  const canUp = parentOpen && rank < node.maxRank && free >= 1;
   const canDown = rank > 0;
   const isSelected = selected === node.id;
   const border = rank > 0 ? "border-flamehi" : parentOpen ? "border-flamedim/70" : "border-mute/40";
@@ -197,9 +288,9 @@ function NodeTile({
         <span className="font-mono text-[0.68rem] uppercase tracking-wide text-mute">{KIND_LABEL[node.kind]}</span>
         <span
           className={`font-mono text-[0.95rem] tab ${rank > 0 ? "text-flamehi" : "text-parch/70"}`}
-          aria-label={`Ранг ${rank} из ${SKILL_RANK_MAX}`}
+          aria-label={`Ранг ${rank} из ${node.maxRank}`}
         >
-          {rank}/{SKILL_RANK_MAX}
+          {rank}/{node.maxRank}
         </span>
       </button>
       <div className="mt-1 min-h-[2.2rem] max-w-[9.5rem] text-center text-[0.8rem] leading-tight text-parch/85">
@@ -219,27 +310,38 @@ function NodeTile({
 
 function NodeDetails({ node, player }: { node: SkillNodeDef; player: Player }) {
   const rank = skillRankOf(player, node.id);
-  const req = node.requires ? skillNodeById(node.requires) : null;
-  const parentOpen = !req || skillRankOf(player, req.id) >= 1;
+  const missing = skillParentIds(node)
+    .filter((p) => skillRankOf(player, p) < 1)
+    .map((p) => skillNodeById(p))
+    .filter((n): n is SkillNodeDef => n !== null);
+  const parentOpen = missing.length === 0;
   return (
     <div>
       <div className="flex flex-wrap items-baseline gap-x-3">
         <span className="font-display text-[1.02rem] uppercase tracking-[0.1em] text-flamehi">{node.name}</span>
         <span className="font-mono text-[0.8rem] text-mute">{KIND_LABEL[node.kind]}</span>
         <span className="font-mono text-[0.9rem] tab text-flamehi">
-          ранг {rank}/{SKILL_RANK_MAX}
+          ранг {rank}/{node.maxRank}
         </span>
       </div>
       <p className="mt-1 text-[0.95rem] leading-snug text-parch/85">{skillNodeText(node, Math.max(1, rank))}</p>
-      {!parentOpen && req && (
-        <p className="mt-1 font-mono text-[0.82rem] text-rubric">Сначала откройте «{req.name}».</p>
+      {!parentOpen && (
+        <p className="mt-1 font-mono text-[0.82rem] text-rubric">
+          Сначала откройте: {missing.map((n) => `«${n.name}»`).join(", ")}.
+        </p>
       )}
     </div>
   );
 }
 
 /** Описание спец-приёма архетипа: открывается по нажатию на корень дерева. */
-export function ArchetypeSpecialDetails({ archetype }: { archetype: ArchetypeId }) {
+export function ArchetypeSpecialDetails({
+  archetype,
+  cost,
+}: {
+  archetype: ArchetypeId;
+  cost: number;
+}) {
   const def = ARCHETYPES[archetype];
   return (
     <div>
@@ -249,7 +351,7 @@ export function ArchetypeSpecialDetails({ archetype }: { archetype: ArchetypeId 
       </div>
       <p className="mt-1 text-[0.95rem] leading-snug text-parch/85">{def.special.desc}</p>
       <p className="mt-1 font-mono text-[0.82rem] text-mute">
-        В бою открывается при концентрации {SPECIAL_CONCENTRATION} и тратит {SPECIAL_CONCENTRATION}; остаток сохраняется.
+        В бою открывается при концентрации {cost} и тратит {cost}; остаток сохраняется.
       </p>
     </div>
   );

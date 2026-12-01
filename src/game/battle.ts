@@ -485,6 +485,8 @@ export interface BattleState {
       wallRounds?: number; prepRounds?: number; prepared?: number; bubbleTurns?: number; bubbleAbsorbed?: number;
       rainRounds?: number; halfDmg?: number; roarRounds?: number; noEvade?: number; nextPierce?: number; gripTurn?: number;
       throwPending?: number; turnActs?: number; turnDealt?: number; ignoreArmorNow?: number;
+      /** Кровавый путь: Клятва крови (+25% атаки, ходы), Кровяной покров (барьер, ходы и величина), Призыв пакта (+концентрация), Короткий пакт (следующая атака). */
+      bloodOathTurns?: number; bloodVeilTurns?: number; bloodVeilAmt?: number; pactCallGain?: number; shortPactNext?: number;
       /** Раунды каменной кожи: входящий урон −30%. */
       stone: number;
       /** Бастион: тоник железной кожи. */
@@ -1673,7 +1675,7 @@ function applyEnemyBreak(b: BattleState, flat: number, pct: number, rounds: numb
 /** Приёмы, которые не атакуют сами: их нет в цикле ударов. */
 const NO_ATTACK_EFFECTS = new Set<string>([
   "fencing_pierce", "prepare", "bubble", "healing_rain", "wall", "reverse_grip", "eruption", "life_draw", "spear_forward",
-  "spark",
+  "spark", "blood_veil",
 ]);
 /** Прямой урон без броска оружия: Искра, Выброс, Вытягивание жизни. */
 const DIRECT_DAMAGE_EFFECTS = new Set<string>(["spark", "eruption", "life_draw"]);
@@ -1763,6 +1765,14 @@ function techniqueDirectEffect(b: BattleState, ws: WeaponSkillDef, executeNow: b
     /* Эхо: в конце хода врага — 20% от урона героя за его ход (уже включая этот приём). */
     b.enemy.statuses.echoDue = Math.round((b.p.statuses.turnDealt ?? 0) * 0.2);
     push(b, `Эхо: в конце хода ${b.enemy.def.name} придёт ${b.enemy.statuses.echoDue}.`, "p");
+  }
+  if (eff === "blood_veil") {
+    const amount = Math.max(1, Math.round(ws.scaleMult * m));
+    b.p.barrier = (b.p.barrier ?? 0) + amount;
+    b.p.barrierMax = Math.max(b.p.barrierMax ?? 0, b.p.barrier);
+    b.p.statuses.bloodVeilTurns = 2;
+    b.p.statuses.bloodVeilAmt = (b.p.statuses.bloodVeilAmt ?? 0) + amount;
+    push(b, `Кровяной покров: барьер ${amount} на 2 хода.`, "p");
   }
   if (eff === "bubble") {
     b.p.barrier = (b.p.barrier ?? 0) + 10 + bonus;
@@ -2055,6 +2065,68 @@ function applyDepletion(b: BattleState, rounds = DEPLETE_ROUNDS): string[] {
  * Колдун: иссушение врага. Тик — 5% макс. ОЗ врага (как «Вытягивание жизни»); герой получает столько же.
  * Рубеж 10 «Владыка пакта» даёт +2 раунда. Наложение не сокращает уже идущее иссушение.
  */
+/** Кровавый путь: кровотечение стаками; каждое наложение добавляет стак (как у яда и кровотечения). */
+function applyBleedStacks(b: BattleState, stacks: number, rounds = 3) {
+  const tick = skillDotTick("bleed", b.p.level, b.enemy.maxHp);
+  for (let k = 0; k < stacks && b.enemy.hp > 0; k++) applyEnemyStatus(b, "bleed", rounds, tick);
+}
+
+/** Кровавая кожа (P5): потраченное здоровье даёт магический барьер (доля от траты). Жертвенный пакт сюда не относится. */
+function bloodSkinBarrier(b: BattleState, spent: number) {
+  if (spent <= 0 || !skOn(b, "blood_p5")) return;
+  const gain = Math.round((spent * skv(b, "blood_p5", "share")) / 100);
+  if (gain <= 0) return;
+  b.p.barrier = (b.p.barrier ?? 0) + gain;
+  b.p.barrierMax = Math.max(b.p.barrierMax ?? 0, b.p.barrier);
+  push(b, `Кровавая кожа: барьер +${gain} из потраченного здоровья.`, "p");
+}
+
+/** Жертвенная броня (P6): враг снял барьер героя — лечение от макс. барьера и пропуск следующего хода врага. Снятый героем барьер сюда не попадает. */
+function bloodBarrierBroken(b: BattleState, poolBefore: number) {
+  if (!skOn(b, "blood_p6") || b.enemy.hp <= 0) return;
+  const cap = Math.max(b.p.barrierMax ?? 0, poolBefore);
+  const heal = healPlayer(b, Math.round((cap * skv(b, "blood_p6", "heal")) / 100));
+  if (heal > 0) push(b, `Жертвенная броня: +${heal} здоровья.`, "p");
+  b.enemy.statuses.skipTurn = 1;
+  push(b, `Жертвенная броня: ${b.enemy.def.name} пропустит свой следующий ход.`, "p");
+}
+
+/** Кровяной покров (T3) спадает: снимается только то, что осталось от покрова. */
+function endBloodVeil(b: BattleState) {
+  const st = b.p.statuses;
+  const left = Math.min(b.p.barrier ?? 0, st.bloodVeilAmt ?? 0);
+  b.p.barrier = (b.p.barrier ?? 0) - left;
+  st.bloodVeilAmt = 0;
+  if (left > 0) push(b, `Кровяной покров спадает: барьер −${left}.`, "p");
+}
+
+/** Кровавый путь, обычная атака: P1 — плата 3% ОЗ (не ниже 1); при начале атаки. */
+function bloodAttackCost(b: BattleState) {
+  if (!skOn(b, "blood_p1")) return;
+  const before = b.p.hp;
+  b.p.hp = Math.max(1, b.p.hp - Math.max(1, Math.round(b.p.maxHp * PACT_HP_COST)));
+  if (b.p.hp < before) push(b, `Клятва после крови: −${before - b.p.hp} ОЗ.`, "p");
+  bloodSkinBarrier(b, before - b.p.hp);
+}
+
+/** Кровавый путь, обычная атака после ударов: P1 (шанс кровотечения), P3 (стаки при кровотечении), N1 (иссушение), Короткий пакт (2 стака). */
+function bloodAttackRiders(b: BattleState) {
+  const shortPact = (b.p.statuses.shortPactNext ?? 0) > 0;
+  b.p.statuses.shortPactNext = 0;
+  if (shortPact && b.enemy.hp > 0) {
+    applyBleedStacks(b, 2);
+    push(b, "Короткий пакт: атака накладывает 2 стака кровотечения.", "p");
+  }
+  if (b.enemy.hp <= 0) return;
+  if (skOn(b, "blood_p1") && Math.random() < skv(b, "blood_p1", "chance") / 100) applyBleedStacks(b, 1);
+  if (skOn(b, "blood_p3") && b.enemy.hp > 0 && (b.enemy.statuses.bleed ?? 0) > 0) {
+    applyBleedStacks(b, skv(b, "blood_p3", "stacks"));
+  }
+  if (skOn(b, "blood_n1") && b.enemy.hp > 0) {
+    applyPactDrain(b, skv(b, "blood_n1", "rounds") + ((b.enemy.statuses.bleed ?? 0) > 0 ? 1 : 0));
+  }
+}
+
 function applyPactDrain(b: BattleState, rounds: number) {
   if (b.enemy.hp <= 0) return;
   const total = rounds + (hasPassive(b, "arch_warlock_10") ? 2 : 0);
@@ -2507,15 +2579,17 @@ function archProcTick(b: BattleState) {
   }
 }
 
-export function absorbBarrier(b: BattleState, dmg: number): number {
+export function absorbBarrier(b: BattleState, dmg: number, byEnemy = true): number {
   const pool = b.p.barrier ?? 0;
   if (dmg <= 0 || pool <= 0) return dmg;
   const absorbed = Math.min(pool, dmg);
   b.p.barrier = pool - absorbed;
+  if ((b.p.statuses.bloodVeilTurns ?? 0) > 0) b.p.statuses.bloodVeilAmt = Math.max(0, (b.p.statuses.bloodVeilAmt ?? 0) - absorbed);
   /* Абсолютное знание (рубеж 10): снятый барьер сбрасывает перезарядку всех приёмов. */
   if (b.p.barrier <= 0 && hasPassive(b, "arch_archmage_10")) resetTechniqueCooldowns(b);
   if ((b.p.statuses.bubbleTurns ?? 0) > 0) b.p.statuses.bubbleAbsorbed = (b.p.statuses.bubbleAbsorbed ?? 0) + absorbed;
   push(b, `Маг. барьер поглощает ${absorbed} урона${b.p.barrier <= 0 ? ", барьер разрушен" : ""}.`, "p");
+  if (b.p.barrier <= 0 && byEnemy) bloodBarrierBroken(b, pool);
   return dmg - absorbed;
 }
 
@@ -4207,7 +4281,7 @@ function beginTurn(b: BattleState) {
     if (rainHeal > 0) push(b, `Целебный дождь: +${rainHeal} здоровья.`, "p");
   }
   if (b.biome === "ice" && side === "p") {
-    b.p.hp = Math.max(0, b.p.hp - absorbBarrier(b, ICE_TURN_DAMAGE));
+    b.p.hp = Math.max(0, b.p.hp - absorbBarrier(b, ICE_TURN_DAMAGE, false));
     flash(b, "p", "hit", ICE_TURN_DAMAGE, "ice");
     push(b, `Ледяные просторы: холод отнимает ${ICE_TURN_DAMAGE} здоровья в начале твоего хода.`, "sys");
   }
@@ -4217,7 +4291,7 @@ function beginTurn(b: BattleState) {
   if (b.biome === "fire" && side === "p") {
     b.p.statuses.burning += 1;
     const dmg = fireBurnDamage(b.p.statuses.burning);
-    b.p.hp = Math.max(0, b.p.hp - absorbBarrier(b, dmg));
+    b.p.hp = Math.max(0, b.p.hp - absorbBarrier(b, dmg, false));
     flash(b, "p", "hit", dmg, "fire");
     push(b, `Огненные недра: горение ×${b.p.statuses.burning} отнимает ${dmg} здоровья (каждый слой +${FIRE_BURN_STEP}).`, "sys");
     b.enemy.statuses.burning += 1;
@@ -4325,6 +4399,11 @@ function endTurnTechniques(b: BattleState) {
     if ((st.bubbleTurns ?? 0) > 0) {
       st.bubbleTurns = (st.bubbleTurns ?? 0) - 1;
       if (st.bubbleTurns === 0) endBubble(b);
+    }
+    if ((st.bloodOathTurns ?? 0) > 0) st.bloodOathTurns = (st.bloodOathTurns ?? 0) - 1;
+    if ((st.bloodVeilTurns ?? 0) > 0) {
+      st.bloodVeilTurns = (st.bloodVeilTurns ?? 0) - 1;
+      if (st.bloodVeilTurns === 0) endBloodVeil(b);
     }
     if ((st.throwPending ?? 0) > 0) {
       st.throwPending = 0;
@@ -4620,7 +4699,34 @@ const PACT_HP_COST = 0.03;
 const PACT_DRAIN_ROUNDS = 2;
 /** Колдун: тик иссушения — доля макс. ОЗ врага за раунд (как DRAIN_SHARE текущего иссушения). */
 const PACT_DRAIN_SHARE = 0.06;
-const PACT_SPECIAL_DRAIN_ROUNDS = 3;
+/**
+ * «Кровавый путь»: цена приёма в долях ОЗ. У приёма без указанной цены — 5% макс. ОЗ (минимум ветки).
+ * Клятва крови платит от текущего ОЗ, остальные — от макс.
+ */
+const BLOOD_TECH_COST: Record<string, { share: number; of: "max" | "current" }> = {
+  blood_oath: { share: 0.25, of: "current" },
+  blood_veil: { share: 0.05, of: "max" },
+  pact_call: { share: 0.15, of: "max" },
+};
+const BLOOD_DEFAULT_COST = 0.05;
+
+/** Цена приёма колдуна: доля и от чего считается. Отток пакта платит 5%, только если открыт узел «Отток пакта» «Кровавого пути». */
+export function pactTechCost(
+  ranks: Record<string, number> | undefined,
+  techId: string,
+): { share: number; of: "max" | "current" } {
+  if (BLOOD_TECH_COST[techId]) return BLOOD_TECH_COST[techId];
+  if (techId === "pact_drain" && (ranks?.blood_t2 ?? 0) > 0) return { share: BLOOD_DEFAULT_COST, of: "max" };
+  return { share: PACT_HP_COST, of: "max" };
+}
+
+/** Концентрация спец-приёма: 5, а с «Коротким пактом» (колдун, узел blood_p7) — 4. */
+export function specialConcentrationCost(
+  archetype: ArchetypeId | null | undefined,
+  ranks: Record<string, number> | undefined,
+): number {
+  return archetype === "warlock" && (ranks?.blood_p7 ?? 0) > 0 ? 4 : SPECIAL_CONCENTRATION;
+}
 /** Любой приём (оружия, эпический, брони) требует концентрации и тратит её на использование (−1). */
 const TECHNIQUE_CONCENTRATION = 1;
 /** Мощный удар тратит 1 концентрации и без неё недоступен: кнопка заблокирована, сервер отказывает. */
@@ -4649,10 +4755,14 @@ function adjustConcentration(b: BattleState, type: PlayerAction["type"], kind: A
   /* Спец-приём тратит концентрацию сам, в своём case: здесь его не учитываем, иначе спишется дважды. */
   if (type === "archetype_skill") return;
   const before = b.p.concentration;
-  const delta = concentrationDelta(type, kind);
+  /* Призыв пакта не тратит концентрацию: +3 к базовой −1 за приём дают +2. */
+  const pactGain = type === "weapon_skill" ? (b.p.statuses.pactCallGain ?? 0) : 0;
+  b.p.statuses.pactCallGain = 0;
+  const delta = concentrationDelta(type, kind) + pactGain;
   if (delta === 0) return;
   b.p.concentration = Math.max(0, Math.min(MAX_CONCENTRATION, before + delta));
-  if (before < SPECIAL_CONCENTRATION && b.p.concentration >= SPECIAL_CONCENTRATION && b.p.archetype) {
+  const specialCost = specialConcentrationCost(b.p.archetype, b.p.skillRanks);
+  if (before < specialCost && b.p.concentration >= specialCost && b.p.archetype) {
     push(b, `Концентрация ${b.p.concentration}/${MAX_CONCENTRATION}: спец-приём «${ARCHETYPES[b.p.archetype].special.name}» готов.`, "p");
   }
 }
@@ -4661,8 +4771,9 @@ function adjustConcentration(b: BattleState, type: PlayerAction["type"], kind: A
 function archetypeSpecialBlock(b: BattleState): string | null {
   const arch = b.p.archetype;
   if (!arch) return "У тебя нет архетипа: спец-приём недоступен.";
-  if (b.p.concentration < SPECIAL_CONCENTRATION) {
-    return `Спец-приём открывается при концентрации ${SPECIAL_CONCENTRATION} (сейчас ${b.p.concentration}).`;
+  const specialCost = specialConcentrationCost(arch, b.p.skillRanks);
+  if (b.p.concentration < specialCost) {
+    return `Спец-приём открывается при концентрации ${specialCost} (сейчас ${b.p.concentration}).`;
   }
   if (b.p.statuses.sealSkills > 0) return "Печать забвения запрещает приёмы в этот ход.";
   if (arch === "barbarian" && b.p.hp >= b.p.maxHp) return "Кровавый расчёт нужен недостающее здоровье: концентрация не потрачена.";
@@ -4693,10 +4804,9 @@ function runArchetypeSpecial(b: BattleState, arch: ArchetypeId) {
   } else if (arch === "duelist") {
     duelistCounterVolley(b);
   } else if (arch === "warlock") {
+    /* Жертвенный пакт: здоровье становится ровно половиной макс. ОЗ (поднимает и снижает). */
     b.p.hp = Math.max(1, Math.round(b.p.maxHp * WARLOCK_HP_SHARE));
-    b.p.statuses.invulnerable = Math.max(b.p.statuses.invulnerable, 1);
-    push(b, `Жертвенный пакт: здоровье ${b.p.hp}/${b.p.maxHp}, неуязвимость на 1 ход.`, "p");
-    applyPactDrain(b, PACT_SPECIAL_DRAIN_ROUNDS);
+    push(b, `Жертвенный пакт: здоровье ${b.p.hp}/${b.p.maxHp}.`, "p");
   } else if (arch === "archmage") {
     const created = createScrolls(b, SPECIAL_SCROLLS);
     push(b, `Слово созидания создаёт свитки: ${created.join(", ")}.`, "p");
@@ -5002,6 +5112,7 @@ function actInternal(b0: BattleState, a: PlayerAction, takeTurn: boolean): Battl
         break;
       }
       heroAttackStart(b, undefined);
+      bloodAttackCost(b);
       const firstStrike = !b.p.firstAttackDone && hasPassive(b, "arch_assassin_10");
       /* Каждое оружие в руках — отдельный удар: свой бросок, свой крит, свои эффекты. Кулаки — один удар. */
       /* Навыки архетипа: первое действие хода открывает Тяжёлый замах и Разгон; защита, стоявшая подряд, копит Упор. */
@@ -5017,7 +5128,9 @@ function actInternal(b0: BattleState, a: PlayerAction, takeTurn: boolean): Battl
           (strikes.length > 1 && hand ? ` [${hand.name}]` : "") +
           (kind === "normal" ? "" : ` [${ATTACK_KIND_META[kind].name}]`);
         const acc = heroAccuracy(b, hand?.cls ?? "light", kind);
-        const { d, crit, windup } = calcWeaponRoll(b, 1, 0, { hand, kind, opening: opening && i === 0 });
+        const { d: rollD, crit, windup } = calcWeaponRoll(b, 1, 0, { hand, kind, opening: opening && i === 0 });
+        /* Клятва крови: атака +25%, пока длится (Кровавый путь). */
+        const d = (b.p.statuses.bloodOathTurns ?? 0) > 0 ? Math.round(rollD * 1.25) : rollD;
         /* Бастион: после стойки следующая обычная атака получает броню стойки как прямой урон (один раз). */
         const strikeBonus = b.p.statuses.bulwarkStrike;
         b.p.statuses.bulwarkStrike = 0;
@@ -5070,6 +5183,7 @@ function actInternal(b0: BattleState, a: PlayerAction, takeTurn: boolean): Battl
       if (hasPassive(b, "arch_archmage_10")) reduceOneTechniqueCooldown(b);
       b.skillNoMiss = false;
       b.armorIgnore = 0;
+      bloodAttackRiders(b);
       break;
     }
 
@@ -5120,6 +5234,12 @@ function actInternal(b0: BattleState, a: PlayerAction, takeTurn: boolean): Battl
       if (b.p.statuses.sealItems > 0 && techniqueHitKind({ magic: ws.magic, effect: eff }) === "magic") return err("Немота запрещает магические приёмы в этот ход.");
       const trueDamage = eff === "pierce" || eff === "chill" || eff === "leech" || eff === "skill_leech";
       const hits = eff === "double_attack" ? scaleIntegerByLevel(2, ws.level ?? 1) : eff === "double_cut" ? 2 : NO_ATTACK_EFFECTS.has(eff ?? "") ? 0 : 1;
+      /* Кровавый путь: Клятва крови даёт атаке +25% на 3 хода (включая этот приём); Призыв пакта — +2 концентрации (−1 за приём компенсирует adjustConcentration). */
+      if (eff === "blood_oath") {
+        b.p.statuses.bloodOathTurns = 3;
+        push(b, "Клятва крови: атака +25% на 3 хода.", "p");
+      }
+      if (eff === "pact_call") b.p.statuses.pactCallGain = 3;
       /* Казнь: при ОЗ врага ниже половины удар сильнее. Проверка до удара. */
       const executeNow = eff === "execute" && b.enemy.hp < b.enemy.maxHp * 0.5;
       /* Колдун: каждый приём платит 3% макс. ОЗ (не меньше 1). Плата не убивает: ОЗ не ниже 1. */
@@ -5130,9 +5250,11 @@ function actInternal(b0: BattleState, a: PlayerAction, takeTurn: boolean): Battl
           sks(b, "pactFree", 0);
           push(b, "Пакт без платы: приём не тратит ОЗ.", "p");
         } else {
-          const cost = Math.max(1, Math.round(b.p.maxHp * PACT_HP_COST));
+          const price = pactTechCost(b.p.skillRanks, ws.id);
+          const cost = Math.max(1, Math.round((price.of === "current" ? b.p.hp : b.p.maxHp) * price.share));
           b.p.hp = Math.max(1, b.p.hp - cost);
           if (b.p.hp < hpBeforePact) push(b, `Плата пакта: −${hpBeforePact - b.p.hp} ОЗ.`, "p");
+          bloodSkinBarrier(b, hpBeforePact - b.p.hp);
           /* Запас крови (пассив): часть платы копится, не больше 20% макс. ОЗ. */
           if (skOn(b, "reserve_passive")) {
             const cap = Math.round(b.p.maxHp * 0.2);
@@ -5158,6 +5280,10 @@ function actInternal(b0: BattleState, a: PlayerAction, takeTurn: boolean): Battl
       /* Кувалда и Метеор: удар без промаха; у Кувалды промах всё равно даёт половину урона. */
       if (eff === "sledge" || eff === "meteor") b.skillNoMiss = true;
       let dealtTotal = 0;
+      /* Кровавый путь: Отток пакта (T2) — часть урона магическая (P4 повышает), своего лечения нет; N2 — +% по иссушенному врагу. */
+      const bloodDrain = ws.id === "pact_drain" && skOn(b, "blood_t2");
+      const magicShare = bloodDrain ? 0.5 : 0;
+      const drainedMult = skOn(b, "blood_n2") && (b.enemy.statuses.drainRounds ?? 0) > 0 ? 1 + skv(b, "blood_n2", "pct") / 100 : 1;
       const firstStrike = !b.p.firstAttackDone && hasPassive(b, "arch_assassin_10");
       for (let i = 0; i < hits; i++) {
         //.Multi-hit: каждый удар — отдельная обычная атака без бонуса приёма.
@@ -5178,12 +5304,24 @@ function actInternal(b0: BattleState, a: PlayerAction, takeTurn: boolean): Battl
         const sledgeMiss = eff === "sledge" && !rollHeroHit(heroAccuracy(b, mainHandClass(b), "normal"), heroEvasion(b));
         /* Усиление Парных клыков: второй удар сильнее. Размах и Метка множат удар запасом стаков. */
         const secondMult = ws.id === "twin_fangs" && i === 1 && skOn(b, "rush_up") ? 1 + skv(b, "rush_up", "bonus") / 100 : 1;
-        const d = Math.round(rolled.d * furyMult * markMult * secondMult * (executeNow ? 1.5 : 1) * (halfAttack || sledgeMiss ? 0.5 : 1));
+        const oathMult = (b.p.statuses.bloodOathTurns ?? 0) > 0 ? 1.25 : 1;
+        const d = Math.round(rolled.d * furyMult * markMult * secondMult * drainedMult * oathMult * (executeNow ? 1.5 : 1) * (halfAttack || sledgeMiss ? 0.5 : 1));
         /* Пробивающие приёмы (пронзить, холод, высасывание) — магические удары, но вампиризм считают физическим. */
         const hitKind = techniqueHitKind({ magic: ws.magic, effect: eff });
         /* Раскол черепа: Кровавый след на этом ударе работает ×N. */
         sks(b, "bloodMult", ws.id === "skull_split" && skOn(b, "thirst_tech") ? skv(b, "thirst_tech", "mult") : 1);
-        const dealt = hitEnemy(b, d, hitKind, ` [Приём: ${ws.name}${crit ? ", КРИТ!" : ""}${hits > 1 ? ` ${i + 1}/${hits}` : ""}]`, true);
+        const tag = ` [Приём: ${ws.name}${crit ? ", КРИТ!" : ""}${hits > 1 ? ` ${i + 1}/${hits}` : ""}]`;
+        let dealt: number;
+        if (bloodDrain) {
+          /* Отток пакта: физическая часть проходит сквозь броню, магическая — отдельным ударом. */
+          const magicPart = Math.round(d * magicShare);
+          b.p.statuses.ignoreArmorNow = 1;
+          dealt = hitEnemy(b, d - magicPart, "phys", tag, true);
+          b.p.statuses.ignoreArmorNow = 0;
+          if (magicPart > 0 && b.enemy.hp > 0) dealt += hitEnemy(b, magicPart, "magic", tag + " [магическая часть]", true);
+        } else {
+          dealt = hitEnemy(b, d, hitKind, tag, true);
+        }
         sks(b, "bloodMult", 1);
         dealtTotal += dealt;
         applyVamp(b, dealt, 0, "weapon", trueDamage ? "phys" : hitKind);
@@ -5350,9 +5488,22 @@ function actInternal(b0: BattleState, a: PlayerAction, takeTurn: boolean): Battl
         }
       }
 
-      let leech = eff === "leech" ? techValue(ws, 0.4, 100) : eff === "skill_leech" ? techValue(ws, leechShareNow(b, ws), 100) : 0;
+      let leech = bloodDrain ? 0 : eff === "leech" ? techValue(ws, 0.4, 100) : eff === "skill_leech" ? techValue(ws, leechShareNow(b, ws), 100) : 0;
       if (eff !== "double_attack") applyVamp(b, dealtTotal, leech, "skill", trueDamage ? "magic" : "phys");
       else if (leech > 0) applyVamp(b, dealtTotal, leech, "skill", "phys");
+      /* Кровавый путь: Возврат пакта (P4) лечит долю урона Оттока; Кровотечение (P2) — стаки после любого приёма. */
+      if (bloodDrain && dealtTotal > 0 && skOn(b, "blood_p4")) {
+        const heal = healPlayer(b, Math.round((dealtTotal * skv(b, "blood_p4", "heal")) / 100));
+        if (heal > 0) push(b, `Возврат пакта: +${heal} здоровья.`, "p");
+      }
+      /* Отток пакта (T2) снимает кровотечение с врага; «Цена крови» (P2) после этого накладывает своё. */
+      if (bloodDrain && (b.enemy.statuses.bleed ?? 0) > 0) {
+        b.enemy.statuses.bleed = 0;
+        b.enemy.statuses.bleedStacks = 0;
+        b.enemy.statuses.bleedTick = 0;
+        push(b, `${b.enemy.def.name}: кровотечение снято Оттоком пакта.`, "p");
+      }
+      if (skOn(b, "blood_p2") && b.enemy.hp > 0) applyBleedStacks(b, skv(b, "blood_p2", "stacks"));
       /* Отток пакта (дерево): весь запас уходит в лечение; Запас тратится. Очищение пакта снимает 1 негативный эффект. */
       if (ws.id === "pact_drain" && skOn(b, "reserve_tech") && skc(b, "reserve") > 0) {
         const heal = healPlayer(b, skc(b, "reserve"));
@@ -5798,8 +5949,10 @@ function actInternal(b0: BattleState, a: PlayerAction, takeTurn: boolean): Battl
       const problem = archetypeSpecialBlock(b);
       if (problem) return err(problem);
       const arch = b.p.archetype!;
-      b.p.concentration -= SPECIAL_CONCENTRATION;
+      b.p.concentration -= specialConcentrationCost(b.p.archetype, b.p.skillRanks);
       runArchetypeSpecial(b, arch);
+      /* Короткий пакт (P7): следующая обычная атака накладывает 2 стака кровотечения. */
+      if (arch === "warlock" && skOn(b, "blood_p7")) b.p.statuses.shortPactNext = 1;
       break;
     }
 

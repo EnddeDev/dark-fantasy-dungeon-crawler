@@ -27,6 +27,7 @@ import {
   effectiveHands,
   gearAffinity,
   gearKindFor,
+  weaponTechniqueDesc,
 } from "../game/content";
 import { derived } from "../game/battle";
 import { techniqueIntReq } from "../game/gearScaling";
@@ -208,7 +209,7 @@ export function GearNote({
                   </span>
                 )}
               </div>
-              <p className="mt-2 text-[1rem] leading-relaxed text-parch/90">{skill.desc}</p>
+              <p className="mt-2 text-[1rem] leading-relaxed text-parch/90">{weaponTechniqueDesc(skill, player?.skillRanks)}</p>
               <p className="mt-1.5 font-mono text-[0.9rem] text-mute">Откат: {skill.cooldown}. Масштабирование: {STAT_META[skill.scaleStat].short} ×{skill.scaleMult}.</p>
             </div>
           </DetailSection>

@@ -653,6 +653,7 @@ export interface WeaponSkillDef {
     | "armor_damage" | "guard_wall" | "missing_hp" | "enemy_missing" | "double_attack"
     | "guaranteed_crit" | "first_strike" | "debuff_damage" | "counter_thrust"
     | "skill_leech" | "curse_brand" | "create_scroll" | "full_guard" | "buff_break"
+    | "blood_oath" | "blood_veil" | "pact_call"
     | TechniqueEffect;
   desc: string;
   /** Приём магический: урон считается магическим (посох и волшебная палочка). */
@@ -1355,6 +1356,10 @@ const ARCHETYPE_TECHNIQUES: WeaponSkillDef[] = [
   { id: "soul_reprise", name: "Реприза души", intReq: 5, cooldown: 4, scaleStat: "int", scaleMult: 3.4, effect: "skill_leech", desc: "Урон оружия + 3.4×ИНТ сквозь броню; лечит на 35% урона и сокращает откат на 2." },
   { id: "warding_word", name: "Слово защиты", intReq: 4, cooldown: 4, scaleStat: "int", scaleMult: 2.0, effect: "full_guard", desc: "Урон оружия + 2.0×ИНТ; полная защита от урона на 2 хода." },
   { id: "scroll_tempest", name: "Буря свитков", intReq: 5, cooldown: 4, scaleStat: "int", scaleMult: 2.8, effect: "create_scroll", desc: "Урон оружия + 2.8×ИНТ; создаёт 2 случайных свитка и сразу применяет один." },
+  /* Кровавый путь (колдун). Эффекты пока не реализованы в бою: приём пока наносит обычный урон. */
+  { id: "blood_oath", name: "Клятва крови", intReq: 4, cooldown: 3, scaleStat: "int", scaleMult: 1.5, effect: "blood_oath", desc: "Урон оружия; снимает 25% текущего ОЗ, атака +25% на 3 хода." },
+  { id: "blood_veil", name: "Кровяной покров", intReq: 4, cooldown: 4, scaleStat: "int", scaleMult: 2.0, effect: "blood_veil", desc: "Барьер на 2 хода, величина — удвоенный ИНТ. Стоит 5% макс. ОЗ." },
+  { id: "pact_call", name: "Призыв пакта", intReq: 4, cooldown: 1, scaleStat: "int", scaleMult: 1.0, effect: "pact_call", desc: "Не тратит концентрацию, даёт 2 концентрации. Стоит 15% макс. ОЗ." },
 ];
 
 export const WEAPON_TECHNIQUES: Record<string, WeaponSkillDef> = Object.fromEntries([
@@ -1380,13 +1385,23 @@ const NEW_POOL_BY_BASE: Record<string, string[]> = Object.fromEntries(
   Object.entries(NEW_POOL_BASE_TYPE).map(([baseId, type]) => [baseId, TECHNIQUES_BY_WEAPON_TYPE[type]]),
 );
 
+/** «Отток пакта» с открытым узлом «Отток пакта» (колдун, Кровавый путь): своё описание, без лечения. */
+const PACT_DRAIN_BLOOD_DESC =
+  "Урон оружия + 3.0×ИНТ: половина сквозь броню, половина магическая. Снимает кровотечение с врага. Своего лечения нет: лечит только «Возврат пакта». Стоит 5% макс. ОЗ.";
+
+/** Описание приёма с учётом открытых узлов героя: у «Оттока пакта» меняется от узла T2 «Кровавого пути». */
+export function weaponTechniqueDesc(ws: WeaponSkillDef, ranks?: Record<string, number>): string {
+  if (ws.id === "pact_drain" && (ranks?.blood_t2 ?? 0) > 0) return PACT_DRAIN_BLOOD_DESC;
+  return ws.desc;
+}
+
 export const TECHNIQUE_POOL: Record<string, string[]> = {
-  abyss: ["void_reap", "pact_drain", "soul_reprise"],
+  abyss: ["void_reap", "pact_drain", "soul_reprise", "blood_veil"],
   bulwark_mace: ["bulwark_answer", "bulwark_wall", "bulwark_verdict"],
   barbarian_greataxe: ["blood_reckoning", "rage_sweep", "skull_split"],
   assassin_stiletto: ["death_mark", "twin_fangs", "opening_strike"],
   duelist_kusarigama: ["shadow_snare", "venom_chain", "empty_step"],
-  warlock_scepter: ["pact_drain", "curse_brand", "soul_reprise"],
+  warlock_scepter: ["pact_drain", "curse_brand", "soul_reprise", "blood_oath", "pact_call"],
   archmage_censer: ["word_creation", "warding_word", "scroll_tempest"],
   ...NEW_POOL_BY_BASE,
 };
