@@ -98,9 +98,10 @@ test("ранги навыков: старые ветки и узлы чужог�
     { quill_passive: 3, quill_tech: 1 },
     "узлы чужого архетипа не переходят",
   );
-  assert.deepEqual(migration.migrateSkillRanks({ rage_passive: 5 }, "barbarian"), { rage_passive: 3 });
-  assert.deepEqual(migration.migrateSkillRanks({ rage_passive: -1 }, "barbarian"), {}, "ранг ниже 1 не переносится");
-  assert.deepEqual(migration.migrateSkillRanks({ rage_passive: 3 }, null), {}, "без архетипа ранги не переносятся");
+  assert.deepEqual(migration.migrateSkillRanks({ berserk_p1: 5 }, "barbarian"), { berserk_p1: 3 });
+  assert.deepEqual(migration.migrateSkillRanks({ berserk_p1: -1 }, "barbarian"), {}, "ранг ниже 1 не переносится");
+  assert.deepEqual(migration.migrateSkillRanks({ berserk_p1: 3 }, null), {}, "без архетипа ранги не переносятся");
+  assert.deepEqual(migration.migrateSkillRanks({ rage_passive: 3, thirst_passive: 2, windup_passive: 1 }, "barbarian"), {}, "старые ветки варвара не переходят");
 });
 
 test("ранги навыков: узел без открытого предка отбрасывается (приём без пассива)", () => {

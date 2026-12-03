@@ -112,32 +112,6 @@ function buildBranch(init: BranchInit): SkillBranchDef {
 }
 
 const BRANCH_INITS: BranchInit[] = [
-  // ── Варвар: секира кровавого обета ──
-  {
-    id: "rage", archetype: "barbarian", name: "Ярость",
-    desc: "Озлобление копится от ударов врага и тратится на размах.",
-    passive: { name: "Озлобление", desc: "Каждый удар врага по тебе даёт стак. Максимум стаков: {max}.", values: { max: [2, 3, 4] } },
-    tech: { name: "Яростный размах", technique: "rage_sweep", desc: "Два удара подряд. Тратит все стаки: каждый удар +{perStack}% урона за стак.", values: { perStack: [3, 5, 7] } },
-    up: { name: "Остаток ярости", desc: "Размах оставляет стаков: {keep}.", values: { keep: [1, 2, 3] } },
-    fx: { name: "Оглушающая ярость", desc: "При 3+ стаках каждый удар размаха оглушает врага с шансом {chance}%.", values: { chance: [10, 15, 20] } },
-  },
-  {
-    id: "thirst", archetype: "barbarian", name: "Жажда",
-    desc: "Кровь врага возвращает здоровье, раскол черепа пьёт её сильнее.",
-    passive: { name: "Кровавый след", desc: "{pct}% нанесённого урона возвращается здоровьем.", values: { pct: [5, 8, 10] } },
-    tech: { name: "Раскол черепа", technique: "skull_split", desc: "Урон +6% за каждые 10% недостающего здоровья врага. На этом ударе «Кровавый след» ×{mult}.", values: { mult: [2, 2.5, 3] } },
-    up: { name: "Предел раскола", desc: "Потолок бонуса {cap}% (вместо 60%).", values: { cap: [70, 80, 90] } },
-    fx: { name: "Кровотечение", desc: "Удар накладывает кровотечение на {rounds} раунда.", values: { rounds: [2, 3, 4] } },
-  },
-  {
-    id: "windup", archetype: "barbarian", name: "Замах",
-    desc: "Удар после защиты тяжелее, полный замах ломает ход врагу.",
-    passive: { name: "Тяжёлый замах", desc: "Если в прошлом ходу ты стоял в защите, первый удар в этом ходу +{bonus}% урона.", values: { bonus: [15, 25, 35] } },
-    tech: { name: "Кровавый расчёт", technique: "blood_reckoning", desc: "Урон оружия + 0,5×СИЛ за каждый ранг приёма; +6% за каждые 10% недостающего здоровья. Получает бонус замаха.", values: { str: [0.5, 1, 1.5] } },
-    up: { name: "Бонус замаха", desc: "Бонус замаха для этого приёма +{bonus}%.", values: { bonus: [5, 10, 15] } },
-    fx: { name: "Полный замах", desc: "При полном замахе враг пропускает следующий ход с шансом {chance}%.", values: { chance: [20, 30, 40] } },
-  },
-
   // ── Бастион: булава бастиона ──
   {
     id: "wall", archetype: "bulwark", name: "Стена",
@@ -303,7 +277,132 @@ const BLOOD_BRANCH: SkillBranchDef = {
   nodes: BLOOD_NODES,
 };
 
-export const SKILL_BRANCHES: SkillBranchDef[] = [...BRANCH_INITS.map(buildBranch), BLOOD_BRANCH];
+/**
+ * Берсерк (варвар): урон от Озлобления; чем меньше здоровья, тем больше ходов. Кровотечение — дополнительный урон.
+ * Структура как у «Кровавого пути»: три под-ветки сходятся в «Кровавом вихре», P7 — спец-приём.
+ * Ранги: вход ветки — макс. 3, глубже — 2, сходимость и P7 — 1; приёмы — 1.
+ */
+const BERSERK_NODES: SkillNodeDef[] = [
+  { id: "berserk_p1", branch: "berserk", archetype: "barbarian", kind: "passive", maxRank: 3, requires: null, name: "Озлобление",
+    desc: "Каждый удар врага по тебе даёт стак Озлобления (максимум {max}). Обычная атака +{pct}% урона за стак. Стаки не тратит.",
+    values: { pct: [2, 3, 4], max: [5, 5, 5] } },
+  { id: "berserk_p2", branch: "berserk", archetype: "barbarian", kind: "passive", maxRank: 3, requires: null, name: "Бешенство",
+    desc: "При ОЗ ниже 50% приёмы наносят +{pct}% урона.", values: { pct: [10, 15, 20] } },
+  { id: "berserk_p5", branch: "berserk", archetype: "barbarian", kind: "passive", maxRank: 3, requires: null, name: "Бешеная стойка",
+    desc: "При ОЗ ниже 50% входящий урон −{pct}%.", values: { pct: [4, 6, 8] } },
+  { id: "berserk_n1", branch: "berserk", archetype: "barbarian", kind: "passive", maxRank: 2, requires: "berserk_p1", name: "Вторая кровь",
+    desc: "Обычная атака по врагу с кровотечением восстанавливает {pct}% макс. ОЗ.", values: { pct: [1, 2, 2] } },
+  { id: "berserk_p3", branch: "berserk", archetype: "barbarian", kind: "passive", maxRank: 2, requires: "berserk_p1", name: "Кровоток",
+    desc: "Обычная атака с шансом {chance}% накладывает кровотечение на 1 раунд.", values: { chance: [15, 25, 25] } },
+  { id: "berserk_n2", branch: "berserk", archetype: "barbarian", kind: "passive", maxRank: 2, requires: "berserk_p2", name: "Кровавый удар",
+    desc: "Приём с уроном накладывает кровотечение на {rounds} раунд(а).", values: { rounds: [2, 3, 3] } },
+  { id: "berserk_p4", branch: "berserk", archetype: "barbarian", kind: "passive", maxRank: 2, requires: "berserk_p2", name: "Предел раскола",
+    desc: "Потолок бонуса «Раскола черепа» {cap}% (вместо 60%).", values: { cap: [70, 80, 80] } },
+  { id: "berserk_t1", branch: "berserk", archetype: "barbarian", kind: "technique", maxRank: 1, requires: "berserk_p3", name: "Яростный размах",
+    desc: "Урон оружия: два удара подряд. Тратит все стаки Озлобления: +4% урона за стак.", technique: "rage_sweep", values: {} },
+  { id: "berserk_t2", branch: "berserk", archetype: "barbarian", kind: "technique", maxRank: 1, requires: "berserk_p4", name: "Раскол черепа",
+    desc: "Урон оружия + 3,2×СИЛ; за каждые 10% недостающего здоровья врага +6% урона, до предела «Предела раскола».", technique: "skull_split", values: {} },
+  { id: "berserk_p6", branch: "berserk", archetype: "barbarian", kind: "passive", maxRank: 2, requires: "berserk_p5", name: "Звериный ритм",
+    desc: "При ОЗ ниже 50% +1 ход в раунде; ранг 2 — при ОЗ ниже 30% ещё +1.", values: {} },
+  { id: "berserk_t3", branch: "berserk", archetype: "barbarian", kind: "technique", maxRank: 1, requires: "berserk_p6", name: "Ярый отпор",
+    desc: "Защита до начала твоего следующего хода. Пока она держится, каждый удар врага даёт 2 стака Озлобления.", technique: "berserk_guard", values: {} },
+  { id: "berserk_t4", branch: "berserk", archetype: "barbarian", kind: "technique", maxRank: 1, requires: null, requiresAll: ["berserk_t1", "berserk_t2", "berserk_t3"], name: "Кровавый вихрь",
+    desc: "Озлобление сразу до максимума; два обычных удара подряд, тратят стаки Озлобления.", technique: "berserk_vortex", values: {} },
+  { id: "berserk_p7", branch: "berserk", archetype: "barbarian", kind: "passive", maxRank: 1, requires: "berserk_t4", name: "Звериный расчёт",
+    desc: "«Кровавый расчёт» получает +10% урона за стак Озлобления и накладывает кровотечение на 2 раунда.", values: {} },
+];
+
+const BERSERK_BRANCH: SkillBranchDef = {
+  id: "berserk",
+  archetype: "barbarian",
+  name: "Берсерк",
+  desc: "Урон от Озлобления: меньше здоровья — больше ходов. Кровотечение — дополнительный урон. Три под-ветки сходятся в «Кровавом вихре».",
+  nodes: BERSERK_NODES,
+};
+
+/**
+ * Великан (варвар): большой запас ОЗ, сила растёт от негативов на герое. Стоимость — негативы на себе.
+ * Структура как у «Берсерка»: три под-ветки, сходимость T4, спец P7 «Тяжёлая плата».
+ */
+const GIANT_NODES: SkillNodeDef[] = [
+  { id: "giant_p1", branch: "giant", archetype: "barbarian", kind: "passive", maxRank: 3, requires: null, name: "Шкура из ран",
+    desc: "Обычная атака +{pct}% урона за каждый негативный эффект на герое (до 3).", values: { pct: [3, 5, 7] } },
+  { id: "giant_p2", branch: "giant", archetype: "barbarian", kind: "passive", maxRank: 3, requires: null, name: "Закалка боли",
+    desc: "Приёмы +{pct}% урона за каждый негативный эффект на герое (до 3).", values: { pct: [3, 5, 7] } },
+  { id: "giant_p5", branch: "giant", archetype: "barbarian", kind: "passive", maxRank: 3, requires: null, name: "Большой запас",
+    desc: "Максимум ОЗ +{pct}%.", values: { pct: [10, 15, 20] } },
+  { id: "giant_p3", branch: "giant", archetype: "barbarian", kind: "passive", maxRank: 2, requires: "giant_p1", name: "Крепкие раны",
+    desc: "Обычная атака +{pct}% макс. ОЗ урона за каждый негативный эффект на герое.", values: { pct: [2, 3, 3] } },
+  { id: "giant_n1", branch: "giant", archetype: "barbarian", kind: "passive", maxRank: 2, requires: "giant_p1", name: "Цепь ран",
+    desc: "Обычная атака с шансом {chance}% накладывает на врага «Сломанную броню» на {rounds} раунд(а).", values: { chance: [25, 35, 35], rounds: [1, 2, 2] } },
+  { id: "giant_p4", branch: "giant", archetype: "barbarian", kind: "passive", maxRank: 2, requires: "giant_p2", name: "Чужая боль",
+    desc: "Приём по врагу со «Сломанной бронёй» наносит +{pct}% урона.", values: { pct: [10, 20, 20] } },
+  { id: "giant_n2", branch: "giant", archetype: "barbarian", kind: "passive", maxRank: 2, requires: "giant_p2", name: "Раздробление",
+    desc: "Приём накладывает на врага «Сломанную броню» на {rounds} раунд(а).", values: { rounds: [1, 2, 2] } },
+  { id: "giant_p6", branch: "giant", archetype: "barbarian", kind: "passive", maxRank: 2, requires: "giant_p5", name: "Сопротивление боли",
+    desc: "Стойкость и магическое сопротивление +{pct}% за каждый негативный эффект на герое (до 3).", values: { pct: [5, 8, 8] } },
+  { id: "giant_t1", branch: "giant", archetype: "barbarian", kind: "technique", maxRank: 1, requires: "giant_p3", name: "Удар великана",
+    desc: "Урон оружия + 2×СИЛ. На себя «Рана» на 2 раунда, на врага «Сломанная броня» на 2 раунда.", technique: "giant_strike", values: {} },
+  { id: "giant_t2", branch: "giant", archetype: "barbarian", kind: "technique", maxRank: 1, requires: "giant_p4", name: "Грузовой удар",
+    desc: "Урон оружия + 2.4×СИЛ. На себя «Слабость» на 1 раунд.", technique: "giant_heavy", values: {} },
+  { id: "giant_t3", branch: "giant", archetype: "barbarian", kind: "technique", maxRank: 1, requires: "giant_p6", name: "Каменная стойка",
+    desc: "Защита на 2 хода и барьер 2×СИЛ. На себя «Слабость» на 1 раунд.", technique: "giant_stone", values: {} },
+  { id: "giant_t4", branch: "giant", archetype: "barbarian", kind: "technique", maxRank: 1, requires: null, requiresAll: ["giant_t1", "giant_t2", "giant_t3"], name: "Гнёт великана",
+    desc: "Урон оружия + 2.4×СИЛ; +5% урона за каждый негативный эффект на герое. Как «Удар великана»: «Рана» на себя и «Сломанная броня» на врага на 2 раунда.", technique: "giant_weight", values: {} },
+  { id: "giant_p7", branch: "giant", archetype: "barbarian", kind: "passive", maxRank: 1, requires: "giant_t4", name: "Тяжёлая плата",
+    desc: "«Кровавый расчёт» накладывает на героя «Рану» на 2 раунда и на врага «Сломанную броню» на 2 раунда.", values: {} },
+];
+
+const GIANT_BRANCH: SkillBranchDef = {
+  id: "giant",
+  archetype: "barbarian",
+  name: "Великан",
+  desc: "Большой запас ОЗ; сила растёт от негативов на герое. Стоимость — негативы на себе. Три под-ветки сходятся в «Гнёте великана».",
+  nodes: GIANT_NODES,
+};
+
+/**
+ * Природная ярость (варвар): ярость со стихийным уроном (огонь, лёд, кислота) и сопротивлением магии.
+ * Стихия выбирается при ударе из трёх. Озлобление берётся из «Берсерка» (P1).
+ */
+const NATURE_NODES: SkillNodeDef[] = [
+  { id: "nature_p1", branch: "nature", archetype: "barbarian", kind: "passive", maxRank: 3, requires: null, name: "Стихийный отклик",
+    desc: "Обычная атака с шансом {chance}% наносит дополнительный стихийный удар (половина урона атаки).", values: { chance: [15, 25, 35] } },
+  { id: "nature_p2", branch: "nature", archetype: "barbarian", kind: "passive", maxRank: 3, requires: null, name: "Стихийный приём",
+    desc: "Стихийные приёмы получают +{pct}% магического урона.", values: { pct: [5, 8, 10] } },
+  { id: "nature_p5", branch: "nature", archetype: "barbarian", kind: "passive", maxRank: 3, requires: null, name: "Лесная кожа",
+    desc: "Сопротивление магии +{pct}%.", values: { pct: [5, 8, 10] } },
+  { id: "nature_p3", branch: "nature", archetype: "barbarian", kind: "passive", maxRank: 2, requires: "nature_p1", name: "Вихрь ярости",
+    desc: "Каждый стихийный заряд даёт +{pct}% стихийного урона.", values: { pct: [2, 3, 3] } },
+  { id: "nature_n1", branch: "nature", archetype: "barbarian", kind: "passive", maxRank: 2, requires: "nature_p1", name: "Стихийная рана",
+    desc: "Стихийный удар накладывает горение (огонь), обморожение (лёд) или яд (кислота) на {rounds} раунда.", values: { rounds: [2, 3, 3] } },
+  { id: "nature_p4", branch: "nature", archetype: "barbarian", kind: "passive", maxRank: 2, requires: "nature_p2", name: "Природная сила",
+    desc: "Приём, потративший стихийные заряды, наносит +{pct}% урона.", values: { pct: [10, 20, 20] } },
+  { id: "nature_n2", branch: "nature", archetype: "barbarian", kind: "passive", maxRank: 2, requires: "nature_p2", name: "Сбивающий удар",
+    desc: "Приём с шансом {chance}% снимает один положительный эффект врага (истощение).", values: { chance: [20, 30, 30] } },
+  { id: "nature_p6", branch: "nature", archetype: "barbarian", kind: "passive", maxRank: 2, requires: "nature_p5", name: "Щит ярости",
+    desc: "Каждый новый стихийный заряд даёт барьер {pct}% макс. ОЗ.", values: { pct: [3, 5, 5] } },
+  { id: "nature_t1", branch: "nature", archetype: "barbarian", kind: "technique", maxRank: 1, requires: "nature_p3", name: "Стихийный удар",
+    desc: "Урон оружия + 2×СИЛ стихийным уроном. Тратит все стихийные заряды: +3% урона за заряд. Каждый стихийный приём даёт заряд (до 5).", technique: "nature_strike", values: {} },
+  { id: "nature_t2", branch: "nature", archetype: "barbarian", kind: "technique", maxRank: 1, requires: "nature_p4", name: "Стихийный взрыв",
+    desc: "Урон оружия + 2,2×СИЛ магическим стихийным уроном.", technique: "nature_blast", values: {} },
+  { id: "nature_t3", branch: "nature", archetype: "barbarian", kind: "technique", maxRank: 1, requires: "nature_p6", name: "Лесной покров",
+    desc: "Барьер 2×СИЛ и +20% сопротивления магии на 2 хода.", technique: "nature_cover", values: {} },
+  { id: "nature_t4", branch: "nature", archetype: "barbarian", kind: "technique", maxRank: 1, requires: null, requiresAll: ["nature_t1", "nature_t2", "nature_t3"], name: "Пробуждение",
+    desc: "Стихийный удар по врагу двумя разными стихиями подряд.", technique: "nature_awaken", values: {} },
+  { id: "nature_p7", branch: "nature", archetype: "barbarian", kind: "passive", maxRank: 1, requires: "nature_t4", name: "Стихийный расчёт",
+    desc: "«Кровавый расчёт» наносит стихийный урон.", values: {} },
+];
+
+const NATURE_BRANCH: SkillBranchDef = {
+  id: "nature",
+  archetype: "barbarian",
+  name: "Природная ярость",
+  desc: "Ярость со стихийным уроном (огонь, лёд, кислота) и сопротивлением магии. Три под-ветки сходятся в «Пробуждении».",
+  nodes: NATURE_NODES,
+};
+
+export const SKILL_BRANCHES: SkillBranchDef[] = [...BRANCH_INITS.map(buildBranch), BLOOD_BRANCH, BERSERK_BRANCH, GIANT_BRANCH, NATURE_BRANCH];
 
 export const SKILL_NODES: SkillNodeDef[] = SKILL_BRANCHES.flatMap((b) => b.nodes);
 
@@ -340,6 +439,13 @@ export function skillRankOf(player: Pick<Player, "skillRanks">, nodeId: string):
 }
 
 /** Число узла по рангу: 0, если узел не открыт. */
+/** Берсерк: стаки Озлобления — +4% урона за стак приёму «Яростный размах», предел 5. */
+export const BERSERK_FURY_PER_STACK = 4;
+export const BERSERK_FURY_MAX = 5;
+/** Природа: стихийные заряды — предел 5; «Стихийный удар» тратит их по +3% за заряд. */
+export const NATURE_CHARGE_MAX = 5;
+export const NATURE_CHARGE_PER_STACK = 3;
+
 export function skillNum(ranks: Record<string, number> | undefined, nodeId: string, key: string): number {
   const node = skillNodeById(nodeId);
   const rank = Math.max(0, Math.min(node?.maxRank ?? SKILL_RANK_MAX, ranks?.[nodeId] ?? 0));

@@ -197,7 +197,16 @@ import type {
   StatKey,
   Threat,
 } from "./types";
-import { activeSkillRanks, skillBranchesOf, skillNum, skillRankOf } from "./archetypeSkills";
+import {
+  BERSERK_FURY_MAX,
+  BERSERK_FURY_PER_STACK,
+  NATURE_CHARGE_MAX,
+  NATURE_CHARGE_PER_STACK,
+  activeSkillRanks,
+  skillBranchesOf,
+  skillNum,
+  skillRankOf,
+} from "./archetypeSkills";
 import { techniqueHitKind } from "./damageModel";
 import type { DamageNumberType } from "./damageNumbers";
 import { FLEE_BATTLE_LOSS_RATE } from "./runLoss";
@@ -491,6 +500,10 @@ export interface BattleState {
       stone: number;
       /** Бастион: тоник железной кожи. */
       ironTonic: number;
+      /** Каменная стойка (Великан, T3): защита держится ещё один ход героя. */
+      stoneRounds?: number;
+      /** Лесной покров (Природа, T3): +20% сопротивления магии. */
+      coverRounds?: number;
       /** Зелье регенерации: +5 здоровья за раунд. */
       regenPotion: number;
       /** Зелье стойкости: +25% к сопротивлению эффектам. */
@@ -880,7 +893,9 @@ export function derived(pl: Player): DerivedStats {
   const baseHp = statHealth(pl.stats.str, pl.passives) + hpBonus + (hasPassive("iron_will") ? 22 : 0) + mightHp + titanHp;
   /* Колдун 5 «Тёмный пакт»: живучесть +10% от базы здоровья. */
   const pactLife = hasPassive("arch_warlock_5") ? Math.round(baseHp * 0.1) : 0;
-  const maxHp = baseHp + (bless.hpPct ? Math.round(baseHp * bless.hpPct) : 0) + pactLife;
+  /* Великан, Большой запас (P5): макс. ОЗ +% от базы. */
+  const giantVault = (pl.skillRanks?.giant_p5 ?? 0) > 0 ? Math.round(baseHp * (skillNum(pl.skillRanks, "giant_p5", "pct") / 100)) : 0;
+  const maxHp = baseHp + (bless.hpPct ? Math.round(baseHp * bless.hpPct) : 0) + pactLife + giantVault;
 
   const chanceLayers = emptyChanceLayers();
   chanceLayers.evade.stats.push(statEvasion(pl.stats.agi));
@@ -1675,7 +1690,7 @@ function applyEnemyBreak(b: BattleState, flat: number, pct: number, rounds: numb
 /** Приёмы, которые не атакуют сами: их нет в цикле ударов. */
 const NO_ATTACK_EFFECTS = new Set<string>([
   "fencing_pierce", "prepare", "bubble", "healing_rain", "wall", "reverse_grip", "eruption", "life_draw", "spear_forward",
-  "spark", "blood_veil",
+  "spark", "blood_veil", "berserk_guard", "giant_stone", "nature_cover",
 ]);
 /** Прямой урон без броска оружия: Искра, Выброс, Вытягивание жизни. */
 const DIRECT_DAMAGE_EFFECTS = new Set<string>(["spark", "eruption", "life_draw"]);
@@ -1773,6 +1788,10 @@ function techniqueDirectEffect(b: BattleState, ws: WeaponSkillDef, executeNow: b
     b.p.statuses.bloodVeilTurns = 2;
     b.p.statuses.bloodVeilAmt = (b.p.statuses.bloodVeilAmt ?? 0) + amount;
     push(b, `Кровяной покров: барьер ${amount} на 2 хода.`, "p");
+  }
+  if (eff === "berserk_guard") {
+    b.p.guard = true;
+    push(b, "Ярый отпор: защита до начала твоего следующего хода.", "p");
   }
   if (eff === "bubble") {
     b.p.barrier = (b.p.barrier ?? 0) + 10 + bonus;
@@ -1893,13 +1912,9 @@ export function techniqueBonusNow(b: BattleState, ws: WeaponSkillDef): number {
   if (eff === "armor_damage") bonus += Math.round(b.p.armor * techValue(ws, armorShareNow(b, ws), 100));
   if (eff === "advance") bonus += Math.round(b.p.armor * 0.5);
   if (eff === "missing_hp") bonus = Math.round(bonus * (1 + Math.min(10, Math.floor(missingHpRatio(b) * 10)) * techValue(ws, 0.06, 100)));
-  /* Кровавый расчёт (дерево, Замах): каждый ранг приёма добавляет 0,5×СИЛ (значения узла уже по рангам). */
-  if (eff === "missing_hp" && ws.id === "blood_reckoning" && skOn(b, "windup_tech")) {
-    bonus += Math.round(Math.min(TECHNIQUE_STAT_CAP, b.p.stats.str) * skv(b, "windup_tech", "str"));
-  }
   if (eff === "enemy_missing") {
     /* Раскол черепа: +6% за каждые 10% недостающего здоровья врага; Предел раскола поднимает потолок. */
-    const cap = skOn(b, "thirst_up") ? skv(b, "thirst_up", "cap") / 100 : 0.6;
+    const cap = skOn(b, "berserk_p4") ? skv(b, "berserk_p4", "cap") / 100 : 0.6;
     bonus = Math.round(bonus * (1 + Math.min(cap, Math.min(10, Math.floor(enemyMissingRatio(b) * 10)) * techValue(ws, 0.06, 100))));
   }
   if (eff === "debuff_damage") {
@@ -2031,7 +2046,9 @@ function weakMult(b: BattleState): number {
 
 /** Разрушение: шанс героя из слоя (укрепление, магическое сопротивление, стойкость) режется на 25%. */
 function heroChance(b: BattleState, layer: Parameters<typeof combatChance>[0], extra: number[] = []): number {
-  const base = combatChance(layer, extra);
+  const resistBonus = layer === b.p.chanceLayers.magicResist ? magicResistBonusNow(b)
+    : layer === b.p.chanceLayers.tenacity ? tenacityBonusNow(b) : 0;
+  const base = combatChance(layer, resistBonus > 0 ? [...extra, resistBonus] : extra);
   return b.p.statuses.shatter > 0 ? base * SHATTER_MULT : base;
 }
 
@@ -2114,6 +2131,133 @@ function bloodAttackRiders(b: BattleState) {
   if (skOn(b, "blood_n1") && b.enemy.hp > 0) {
     applyPactDrain(b, skv(b, "blood_n1", "rounds") + ((b.enemy.statuses.bleed ?? 0) > 0 ? 1 : 0));
   }
+}
+
+/** Берсерк: Озлобление — стаки на герое, до предела; каждый стак даёт +4% урона приёмам «Яростный размах» и «Кровавый вихрь». */
+
+/** Берсерк, обычная атака после ударов: P3 (шанс кровотечения на раунд), N1 (восстановление при кровотечении на враге). */
+function berserkAttackRiders(b: BattleState) {
+  if (b.enemy.hp <= 0) return;
+  if (skOn(b, "berserk_p3") && Math.random() < skv(b, "berserk_p3", "chance") / 100) {
+    applyEnemyStatus(b, "bleed", 1, skillDotTick("bleed", b.p.level, b.enemy.maxHp));
+  }
+  if (skOn(b, "berserk_n1") && b.enemy.hp > 0 && (b.enemy.statuses.bleed ?? 0) > 0) {
+    const heal = healPlayer(b, Math.max(1, Math.round((b.p.maxHp * skv(b, "berserk_n1", "pct")) / 100)));
+    if (heal > 0) push(b, `Вторая кровь: +${heal} здоровья.`, "p");
+  }
+}
+
+/** Берсерк (P6 «Звериный ритм»): при ОЗ ниже 50% +1 ход в раунде; ранг 2 — ещё +1 ниже 30%. */
+function berserkExtraAp(b: BattleState): number {
+  if (!skOn(b, "berserk_p6")) return 0;
+  let extra = b.p.hp < b.p.maxHp * 0.5 ? 1 : 0;
+  if ((b.p.skillRanks?.berserk_p6 ?? 0) >= 2 && b.p.hp < b.p.maxHp * 0.3) extra += 1;
+  return extra;
+}
+
+/* ── Великан и Природная ярость ── */
+
+/** Стихии Природной ярости: огонь, лёд, кислота (свет не используется). */
+const NATURE_ELEMENTS: DamageElement[] = ["fire", "ice", "acid"];
+/** Приёмы, которые бьют стихией: стихия выбирается при ударе. */
+const ELEMENTAL_EFFECTS = new Set<string>(["elemental_strike", "elemental_blast", "elemental_pair"]);
+
+/** Случайные разные стихии: Пробуждение берёт две. */
+function pickElements(count: number): DamageElement[] {
+  const pool = [...NATURE_ELEMENTS];
+  const out: DamageElement[] = [];
+  for (let i = 0; i < count && pool.length > 0; i++) {
+    const idx = Math.floor(Math.random() * pool.length);
+    out.push(pool.splice(idx, 1)[0]);
+  }
+  return out;
+}
+
+/** Негативные эффекты героя (те же, что снимает очищение): от них растёт сила Великана. */
+function heroNegativeCount(b: BattleState): number {
+  const st = b.p.statuses as unknown as Record<string, number>;
+  return HERO_NEGATIVE_KEYS.filter((k) => (st[k] ?? 0) > 0).length;
+}
+
+/** Рана героя от собственного приёма: 2% макс. ОЗ за ход. */
+function selfWound(b: BattleState, rounds: number) {
+  applyPlayerDot(b, "wound", rounds, Math.max(1, Math.round(b.p.maxHp * 0.02)));
+}
+
+/** Слабость героя на раунды (Великан): обычные атаки слабее. */
+function selfWeaken(b: BattleState, rounds: number) {
+  b.p.statuses.weaken = Math.max(b.p.statuses.weaken, rounds);
+  push(b, `Слабость на ${rounds} раунд(а): твои удары слабее.`, "p");
+}
+
+/** Стихийная рана (Природа N1): огонь — горение, лёд — обморожение, кислота — яд. */
+function natureWound(b: BattleState, element: DamageElement) {
+  const rounds = skv(b, "nature_n1", "rounds");
+  if (element === "acid") {
+    applyEnemyStatus(b, "poison", rounds, skillDotTick("poison", b.p.level, b.enemy.maxHp));
+    return;
+  }
+  const kind = element === "fire" ? "burn" : "chill";
+  const dot = magicDot(b, kind, rounds, skillDotTick(kind, b.p.level, b.enemy.maxHp));
+  applyEnemyStatus(b, kind, dot.rounds, dot.tick);
+}
+
+/** Природа: стихийные заряды — +1 за каждый стихийный приём, до предела. Щит ярости (P6): каждый новый заряд даёт барьер. */
+function gainNatureCharge(b: BattleState) {
+  const before = skc(b, "charge");
+  const after = Math.min(NATURE_CHARGE_MAX, before + 1);
+  if (after === before) return;
+  sks(b, "charge", after);
+  if (skOn(b, "nature_p6")) b.p.barrier = (b.p.barrier ?? 0) + Math.round(b.p.maxHp * (skv(b, "nature_p6", "pct") / 100));
+}
+
+/** Множитель стихийного урона: Вихрь ярости (P3, по зарядам стихий) и Стихийный приём (P2). */
+function elementalBonusNow(b: BattleState): number {
+  const chargePart = skOn(b, "nature_p3") ? skc(b, "charge") * (skv(b, "nature_p3", "pct") / 100) : 0;
+  const techPart = skOn(b, "nature_p2") ? 1 + skv(b, "nature_p2", "pct") / 100 : 1;
+  return (1 + chargePart) * techPart;
+}
+
+/** Множитель приёма от узлов Великана и Природы: Гнёт (+5% за негатив), Чужая боль (P4), Природная сила (P4, за стаки). */
+function techniqueExtraMultNow(b: BattleState, ws: WeaponSkillDef, spentFury: number): number {
+  let m = 1;
+  if (ws.effect === "giant_weight") m *= 1 + 0.05 * heroNegativeCount(b);
+  if (skOn(b, "giant_p4") && (b.enemy.statuses.breakRounds ?? 0) > 0) m *= 1 + skv(b, "giant_p4", "pct") / 100;
+  if (spentFury > 0 && skOn(b, "nature_p4")) m *= 1 + skv(b, "nature_p4", "pct") / 100;
+  return m;
+}
+
+/** Великан, обычная атака: Цепь ран (N1) — шанс сломать броню врага. */
+function giantAttackRiders(b: BattleState) {
+  if (b.enemy.hp <= 0 || !skOn(b, "giant_n1")) return;
+  if (Math.random() < skv(b, "giant_n1", "chance") / 100) {
+    applyEnemyBreak(b, 0, 0.25, skv(b, "giant_n1", "rounds"), "Цепь ран");
+  }
+}
+
+/** Природа, обычная атака: Стихийный отклик (P1) — дополнительный стихийный удар на половину урона. */
+function natureAttackRiders(b: BattleState) {
+  if (b.enemy.hp <= 0 || !skOn(b, "nature_p1")) return;
+  if (Math.random() >= skv(b, "nature_p1", "chance") / 100) return;
+  const element = pickElements(1)[0];
+  /* Превью броска: без расхода подготовки героя и без крита. */
+  const roll = calcWeaponRoll(b, 1, 0, { preview: true });
+  const dealt = elementalHit(b, Math.max(1, Math.round(roll.d * 0.5 * elementalBonusNow(b))), " [Стихийный отклик]", element, true);
+  if (dealt > 0 && b.enemy.hp > 0 && skOn(b, "nature_n1")) natureWound(b, element);
+}
+
+/** Стойкость: Сопротивление боли (P6 «Великана», +% за негатив героя, до 3). */
+function tenacityBonusNow(b: BattleState): number {
+  return skOn(b, "giant_p6") ? (Math.min(3, heroNegativeCount(b)) * skv(b, "giant_p6", "pct")) / 100 : 0;
+}
+
+/** Бонус сопротивления магии: Лесная кожа (P5), Сопротивление боли (P6, по негативам, до 3), Лесной покров (+20%). */
+function magicResistBonusNow(b: BattleState): number {
+  let pct = 0;
+  if (skOn(b, "giant_p6")) pct += Math.min(3, heroNegativeCount(b)) * skv(b, "giant_p6", "pct");
+  if (skOn(b, "nature_p5")) pct += skv(b, "nature_p5", "pct");
+  if ((b.p.statuses.coverRounds ?? 0) > 0) pct += 20;
+  return pct / 100;
 }
 
 function applyPactDrain(b: BattleState, rounds: number) {
@@ -2850,6 +2994,10 @@ function calcWeaponRoll(
     bonusFlat += Math.round(playerArmorNow(b) * 0.25);
     if (!opts.preview) b.p.statuses.prepared = 0;
   }
+  /* Великан, Крепкие раны (P3): обычная атака +% макс. ОЗ за каждый негативный эффект героя. */
+  if (!opts.skill && !opts.counter && skOn(b, "giant_p3")) {
+    bonusFlat += Math.round(b.p.maxHp * (skv(b, "giant_p3", "pct") / 100) * heroNegativeCount(b));
+  }
   const hand = opts.hand ?? { lo: b.p.hit[0], hi: b.p.hit[1], agi: b.p.weaponAgi, cls: "light" as GearClass };
   /* Рискованная бьёт по максимуму оружия, безопасная — по минимуму, обычная — по разбросу. */
   const base = opts.kind === "risky" ? hand.hi : opts.kind === "safe" ? hand.lo : randInt(hand.lo, hand.hi);
@@ -2873,22 +3021,22 @@ function calcWeaponRoll(
   if (hasGearPassive(b, "barbarian_rage") && b.p.hp < b.p.maxHp * 0.5) damageMult += passivePower(b, "barbarian_rage", "damage") / 100;
   if (b.p.gearHands === 2) damageMult += effectPower(b, "two_hand_damage") / 100;
   /* Навыки архетипа (дерево): Тяжесть, Живучесть, Тёмный отпечаток и первые удары хода и раунда. */
-  let windupHit = false;
   if (skOn(b, "answer_passive") && !(opts.tech === "bulwark_answer" && skOn(b, "answer_tech"))) {
     damageMult += (Math.floor(playerArmorNow(b) / 10) * skv(b, "answer_passive", "pct")) / 100;
   }
   if (opts.skill && skOn(b, "vitality_passive") && b.p.hp < b.p.maxHp * 0.5) damageMult += skv(b, "vitality_passive", "pct") / 100;
+  /* Берсерк: Бешенство (P2) — приёмы сильнее при ОЗ ниже 50%; Озлобление (P1) — обычная атака +% за стак. */
+  if (opts.skill && skOn(b, "berserk_p2") && b.p.hp < b.p.maxHp * 0.5) damageMult += skv(b, "berserk_p2", "pct") / 100;
+  /* Великан: Шкура из ран (P1) — обычная атака, Закалка боли (P2) — приёмы: +% за каждый негатив героя, до трёх. */
+  const giantNegs = Math.min(3, heroNegativeCount(b));
+  if (!opts.skill && !opts.counter && skOn(b, "giant_p1")) damageMult += (giantNegs * skv(b, "giant_p1", "pct")) / 100;
+  if (opts.skill && skOn(b, "giant_p2")) damageMult += (giantNegs * skv(b, "giant_p2", "pct")) / 100;
+  if (!opts.skill && !opts.counter && skOn(b, "berserk_p1")) damageMult += (skc(b, "fury") * skv(b, "berserk_p1", "pct")) / 100;
   if (opts.skill && skOn(b, "brand_passive") && b.enemy.statuses.curse > 0) {
     const brandTwice = opts.tech === "curse_brand" && skOn(b, "brand_tech") ? 2 : 1;
     damageMult += (skv(b, "brand_passive", "pct") / 100) * brandTwice;
   }
   if (opts.opening && !opts.preview) {
-    if (skc(b, "prevGuard") > 0 && skOn(b, "windup_passive")) {
-      let pct = skv(b, "windup_passive", "bonus");
-      if (opts.tech === "blood_reckoning" && skOn(b, "windup_tech")) pct += skv(b, "windup_up", "bonus");
-      damageMult += pct / 100;
-      windupHit = true;
-    }
     if (skc(b, "prevAttack") > 0 && skOn(b, "rush_passive")) damageMult += skv(b, "rush_passive", "bonus") / 100;
   }
   if (opts.rushSecond && !opts.preview && skOn(b, "rush_tech") && skc(b, "prevAttack") > 0 && skOn(b, "rush_passive")) {
@@ -2932,7 +3080,7 @@ function calcWeaponRoll(
     d *= critMult;
     crit = true;
   }
-  return { d: Math.max(1, Math.round(d * mult * biomeStrikeMult(b.biome))), crit, windup: windupHit };
+  return { d: Math.max(1, Math.round(d * mult * biomeStrikeMult(b.biome))), crit };
 }
 
 export function applyVamp(b: BattleState, dealt: number, extraRatio = 0, source: "weapon" | "skill" | "consumable" | "scroll" | "any" = "any", kind: "phys" | "magic" = "phys") {
@@ -3476,12 +3624,6 @@ export function hitEnemy(
     b.enemy.statuses.stunAp = Math.min(4, b.enemy.statuses.stunAp + 1);
     push(b, `Обратный хват: ${b.enemy.def.name} оглушён!`, "p");
   }
-  /* Кровавый след (Жажда): часть урона возвращается здоровьем; Раскол черепа усиливает возврат на своём ударе. */
-  if (d > 0 && b.p.hp > 0 && skOn(b, "thirst_passive")) {
-    const ratio = (skv(b, "thirst_passive", "pct") / 100) * (skc(b, "bloodMult") || 1);
-    const heal = healPlayer(b, Math.max(1, Math.round(d * ratio)));
-    if (heal > 0) push(b, `Кровавый след: +${heal} здоровья.`, "p");
-  }
   /* Шипы врага ранят только того, кто бьёт вплотную: обычная атака, второй
      удар, контратака и физические приёмы. Магический урон их не будит. */
   const thorns = !effectsDepleted(b) && kind === "phys" ? eEffect(b, "thorns") : 0;
@@ -3639,6 +3781,11 @@ function playerDefenseLines(
     const stoneMult = 1 - (b.p.statuses.stonePct ?? 0.3);
     d = Math.round(d * stoneMult);
     lines.push({ label: "Каменная кожа", value: d, note: `×${stoneMult.toFixed(1)}` });
+  }
+  if (skOn(b, "berserk_p5") && b.p.hp < b.p.maxHp * 0.5) {
+    const berserkMult = 1 - skv(b, "berserk_p5", "pct") / 100;
+    d = Math.round(d * berserkMult);
+    lines.push({ label: "Бешеная стойка", value: d, note: `×${berserkMult.toFixed(2)}` });
   }
   let guardMult = 1;
   if (b.p.guard) {
@@ -3832,7 +3979,11 @@ export function incoming(
   flash(b, "p", "hit", d, kind);
   push(b, `${src} — тебе ${d} урона.`, "e");
   /* Озлобление копит стаки на каждый удар врага; Шипы — на физический. */
-  if (skOn(b, "rage_passive")) skAdd(b, "fury", skv(b, "rage_passive", "max"));
+  if (skOn(b, "berserk_p1")) {
+    const gain = skOn(b, "berserk_t3") && b.p.guard ? 2 : 1;
+    const furyBefore = skc(b, "fury");
+    sks(b, "fury", Math.min(skv(b, "berserk_p1", "max"), furyBefore + gain));
+  }
   if (kind === "phys" && skOn(b, "verdict_passive")) skAdd(b, "spikes", skv(b, "verdict_passive", "max"));
   /* Ответ на осаду (Стена): удар врага по твоей защите может оглушить его. */
   if (b.p.guard && skOn(b, "wall_fx") && b.enemy.hp > 0 && b.p.hp > 0 && Math.random() < skv(b, "wall_fx", "chance") / 100) {
@@ -4216,7 +4367,6 @@ function beginTurn(b: BattleState) {
   /* Защита героя держится до начала его следующего хода; внутри хода её не сбрасывают другие действия. */
   if (side === "p") {
     /* Навыки: что было в прошлом ходу героя; броня Упора держится только на защите подряд. */
-    sks(b, "prevGuard", b.p.guard ? 1 : 0);
     sks(b, "prevAttack", skc(b, "turnAttacked"));
     sks(b, "turnAttacked", 0);
     sks(b, "turnStrikes", 0);
@@ -4227,6 +4377,11 @@ function beginTurn(b: BattleState) {
       sks(b, "upright", 0);
     }
     b.p.guard = false;
+    /* Каменная стойка (Великан, T3): защита держится ещё один ход героя. */
+    if ((b.p.statuses.stoneRounds ?? 0) > 0) {
+      b.p.guard = true;
+      b.p.statuses.stoneRounds = (b.p.statuses.stoneRounds ?? 0) - 1;
+    }
   }
 
   /* Периодический урон в начале хода носителя: герой — на своём ходу, враг — на своём. */
@@ -4482,6 +4637,7 @@ function advance(b: BattleState) {
     b.p.statuses.roarRounds = Math.max(0, (b.p.statuses.roarRounds ?? 0) - 1);
     b.p.statuses.beat = Math.max(0, b.p.statuses.beat - 1);
     b.p.statuses.weaken = Math.max(0, b.p.statuses.weaken - 1);
+    b.p.statuses.coverRounds = Math.max(0, (b.p.statuses.coverRounds ?? 0) - 1);
     b.p.statuses.shatter = Math.max(0, b.p.statuses.shatter - 1);
     drainRoundTick(b);
     b.p.statuses.quickblade = Math.max(0, b.p.statuses.quickblade - 1);
@@ -4584,11 +4740,13 @@ function advance(b: BattleState) {
     const hasteBonus = b.p.statuses.haste > 0 ? 1 : 0;
     const shadowAp = b.p.statuses.shadowStep;
     /* Дополнительных ходов не бывает больше трёх за раунд. */
-    const extraAp = Math.min(MAX_EXTRA_AP, hasteBonus + shadowAp);
+    const berserkAp = berserkExtraAp(b);
+    const extraAp = Math.min(MAX_EXTRA_AP, hasteBonus + shadowAp + berserkAp);
     const pAp = Math.max(1, b.p.ap + extraAp);
     const eAp = Math.max(1, b.enemy.ap);
     if (hasteBonus > 0) push(b, `Зелье скорости: в этом раунде у тебя +1 ход (осталось ${b.p.statuses.haste}).`, "p");
     if (shadowAp > 0) push(b, `Шаг в тень даёт +${shadowAp} ход в этом раунде.`, "p");
+    if (berserkAp > 0) push(b, `Звериный ритм: +${berserkAp} ход в этом раунде.`, "p");
     b.p.statuses.shadowStep = 0;
     const prevHaste = b.p.statuses.haste;
     const prevStone = b.p.statuses.stone;
@@ -4776,7 +4934,21 @@ function runArchetypeSpecial(b: BattleState, arch: ArchetypeId) {
   push(b, `«${sp.name}»: концентрация потрачена.`, "p");
   if (arch === "barbarian") {
     const missing = b.p.maxHp - b.p.hp;
-    hitEnemy(b, Math.max(1, missing), "phys", ` [${sp.name}: недостающее здоровье ${missing}]`);
+    /* Звериный расчёт (P7): каждый стак Озлобления +10% к удару и кровотечение на 2 раунда. */
+    const furyBonus = skOn(b, "berserk_p7") ? 1 + skc(b, "fury") * 0.1 : 1;
+    const specialRaw = Math.max(1, Math.round(missing * furyBonus));
+    const specialTag = ` [${sp.name}: недостающее здоровье ${missing}]`;
+    /* Стихийный расчёт (Природа P7): удар стихией вместо физического. */
+    if (skOn(b, "nature_p7")) elementalHit(b, specialRaw, specialTag, pickElements(1)[0], true);
+    else hitEnemy(b, specialRaw, "phys", specialTag);
+    if (skOn(b, "berserk_p7") && b.enemy.hp > 0) {
+      applyEnemyStatus(b, "bleed", 2, skillDotTick("bleed", b.p.level, b.enemy.maxHp));
+    }
+    /* Тяжёлая плата (Великан P7): рана на героя и сломанная броня врага на 2 раунда. */
+    if (skOn(b, "giant_p7")) {
+      selfWound(b, 2);
+      applyEnemyBreak(b, 0, 0.25, 2, "Тяжёлая плата");
+    }
   } else if (arch === "bulwark") {
     b.p.guard = true;
     const armorNow = Math.max(1, Math.round(playerArmorNow(b)));
@@ -5117,7 +5289,7 @@ function actInternal(b0: BattleState, a: PlayerAction, takeTurn: boolean): Battl
           (strikes.length > 1 && hand ? ` [${hand.name}]` : "") +
           (kind === "normal" ? "" : ` [${ATTACK_KIND_META[kind].name}]`);
         const acc = heroAccuracy(b, hand?.cls ?? "light", kind);
-        const { d: rollD, crit, windup } = calcWeaponRoll(b, 1, 0, { hand, kind, opening: opening && i === 0 });
+        const { d: rollD, crit } = calcWeaponRoll(b, 1, 0, { hand, kind, opening: opening && i === 0 });
         /* Клятва крови: атака +25%, пока длится (Кровавый путь). */
         const d = (b.p.statuses.bloodOathTurns ?? 0) > 0 ? Math.round(rollD * 1.25) : rollD;
         /* Бастион: после стойки следующая обычная атака получает броню стойки как прямой урон (один раз). */
@@ -5144,10 +5316,6 @@ function actInternal(b0: BattleState, a: PlayerAction, takeTurn: boolean): Battl
           const echoDealt = hitEnemy(b, echo.d, "phys", `${label} [Эхо метки]${critTag(echo.crit)}`, true, undefined, acc);
           applyVamp(b, echoDealt, 0, "weapon");
         }
-        if (windup && skOn(b, "windup_fx") && b.enemy.hp > 0 && Math.random() < skv(b, "windup_fx", "chance") / 100) {
-          b.enemy.statuses.stunAp = Math.min(4, b.enemy.statuses.stunAp + 1);
-          push(b, `Полный замах: ${b.enemy.def.name} пропустит ход.`, "p");
-        }
         if (crit && hasPassive(b, "arch_assassin_10")) {
           const heal = healPlayer(b, Math.max(1, Math.round(dealt * 0.15)));
           if (heal > 0) push(b, `Тень смерти: крит возвращает +${heal} здоровья.`, "p");
@@ -5173,6 +5341,9 @@ function actInternal(b0: BattleState, a: PlayerAction, takeTurn: boolean): Battl
       b.skillNoMiss = false;
       b.armorIgnore = 0;
       bloodAttackRiders(b);
+      berserkAttackRiders(b);
+      giantAttackRiders(b);
+      natureAttackRiders(b);
       break;
     }
 
@@ -5216,13 +5387,18 @@ function actInternal(b0: BattleState, a: PlayerAction, takeTurn: boolean): Battl
       const uprightBefore = skc(b, "upright");      /* Навыки архетипа: первое действие хода и стаки, которые приём тратит, считаем до ударов. */
       const opening = skc(b, "turnStrikes") === 0;
       sks(b, "turnStrikes", skc(b, "turnStrikes") + 1);
-      const furyBefore = ws.id === "rage_sweep" && skOn(b, "rage_tech") ? skc(b, "fury") : 0;
-      const furyMult = 1 + (furyBefore * skv(b, "rage_tech", "perStack")) / 100;
+      /* Кровавый вихрь (T4): Озлобление сразу до максимума; Яростный размах (T1) тратит стаки. */
+      const vortexFill = eff === "berserk_vortex" && skOn(b, "berserk_t4");
+      if (vortexFill) sks(b, "fury", BERSERK_FURY_MAX);
+      const furyBefore = ((ws.id === "rage_sweep" && skOn(b, "berserk_t1")) || vortexFill) ? skc(b, "fury") : 0;
+      /* Стихийный удар тратит заряды стихий по +3%, приёмы Озлобления — по +4%. */
+      const chargeBefore = ws.id === "nature_strike" ? skc(b, "charge") : 0;
+      const furyMult = 1 + (furyBefore * BERSERK_FURY_PER_STACK + chargeBefore * NATURE_CHARGE_PER_STACK) / 100;
       const markStacks = eff === "guaranteed_crit" && skOn(b, "mark_tech") ? skc(b, "mark") : 0;
       const markMult = 1 + markStacks * 0.04;
       if (b.p.statuses.sealItems > 0 && techniqueHitKind({ magic: ws.magic, effect: eff }) === "magic") return err("Немота запрещает магические приёмы в этот ход.");
       const trueDamage = eff === "pierce" || eff === "chill" || eff === "leech" || eff === "skill_leech";
-      const hits = eff === "double_attack" ? scaleIntegerByLevel(2, ws.level ?? 1) : eff === "double_cut" ? 2 : NO_ATTACK_EFFECTS.has(eff ?? "") ? 0 : 1;
+      const hits = eff === "double_attack" ? scaleIntegerByLevel(2, ws.level ?? 1) : eff === "double_cut" || eff === "berserk_vortex" || eff === "elemental_pair" ? 2 : NO_ATTACK_EFFECTS.has(eff ?? "") ? 0 : 1;
       /* Кровавый путь: Клятва крови даёт атаке +25% на 3 хода (включая этот приём); Призыв пакта — +2 концентрации (−1 за приём компенсирует adjustConcentration). */
       if (eff === "blood_oath") {
         b.p.statuses.bloodOathTurns = 3;
@@ -5268,10 +5444,12 @@ function actInternal(b0: BattleState, a: PlayerAction, takeTurn: boolean): Battl
       const bloodDrain = ws.id === "pact_drain" && skOn(b, "blood_t2");
       const magicShare = bloodDrain ? 0.5 : 0;
       const drainedMult = skOn(b, "blood_n2") && (b.enemy.statuses.drainRounds ?? 0) > 0 ? 1 + skv(b, "blood_n2", "pct") / 100 : 1;
+      /* Стихийные приёмы: стихия выбирается при ударе; Пробуждение бьёт двумя разными стихиями. */
+      const elementList: DamageElement[] = eff === "elemental_pair" ? pickElements(2) : ELEMENTAL_EFFECTS.has(eff ?? "") ? pickElements(1) : [];
       const firstStrike = !b.p.firstAttackDone && hasPassive(b, "arch_assassin_10");
       for (let i = 0; i < hits; i++) {
         //.Multi-hit: каждый удар — отдельная обычная атака без бонуса приёма.
-        const isMulti = eff === "double_attack";
+        const isMulti = eff === "double_attack" || eff === "berserk_vortex";
         /* Удар открытия после промаха врага критует; Метка смерти гарантирует крит до своего предела. */
         const quietCrit = eff === "first_strike" && skOn(b, "quiet_tech") && skc(b, "quietMissed") > 0 && b.round <= quietWindow(b);
         const markCrit = eff === "guaranteed_crit" && b.round <= markLimit(b);
@@ -5289,11 +5467,9 @@ function actInternal(b0: BattleState, a: PlayerAction, takeTurn: boolean): Battl
         /* Усиление Парных клыков: второй удар сильнее. Размах и Метка множат удар запасом стаков. */
         const secondMult = ws.id === "twin_fangs" && i === 1 && skOn(b, "rush_up") ? 1 + skv(b, "rush_up", "bonus") / 100 : 1;
         const oathMult = (b.p.statuses.bloodOathTurns ?? 0) > 0 ? 1.25 : 1;
-        const d = Math.round(rolled.d * furyMult * markMult * secondMult * drainedMult * oathMult * (executeNow ? 1.5 : 1) * (halfAttack || sledgeMiss ? 0.5 : 1));
+        const d = Math.round(rolled.d * furyMult * markMult * secondMult * drainedMult * oathMult * (executeNow ? 1.5 : 1) * (halfAttack || sledgeMiss ? 0.5 : 1) * techniqueExtraMultNow(b, ws, chargeBefore));
         /* Пробивающие приёмы (пронзить, холод, высасывание) — магические удары, но вампиризм считают физическим. */
         const hitKind = techniqueHitKind({ magic: ws.magic, effect: eff });
-        /* Раскол черепа: Кровавый след на этом ударе работает ×N. */
-        sks(b, "bloodMult", ws.id === "skull_split" && skOn(b, "thirst_tech") ? skv(b, "thirst_tech", "mult") : 1);
         const tag = ` [Приём: ${ws.name}${crit ? ", КРИТ!" : ""}${hits > 1 ? ` ${i + 1}/${hits}` : ""}]`;
         let dealt: number;
         if (bloodDrain) {
@@ -5303,24 +5479,20 @@ function actInternal(b0: BattleState, a: PlayerAction, takeTurn: boolean): Battl
           dealt = hitEnemy(b, d - magicPart, "phys", tag, true);
           b.p.statuses.ignoreArmorNow = 0;
           if (magicPart > 0 && b.enemy.hp > 0) dealt += hitEnemy(b, magicPart, "magic", tag + " [магическая часть]", true);
+        } else if (elementList.length > 0) {
+          /* Стихийный удар: стихия этого удара; Вихрь ярости и Стихийный приём — множитель. */
+          const element = elementList[i % elementList.length];
+          dealt = elementalHit(b, Math.max(1, Math.round(d * elementalBonusNow(b))), tag, element, true);
+          if (dealt > 0 && b.enemy.hp > 0 && skOn(b, "nature_n1")) natureWound(b, element);
         } else {
           dealt = hitEnemy(b, d, hitKind, tag, true);
         }
-        sks(b, "bloodMult", 1);
         dealtTotal += dealt;
         applyVamp(b, dealt, 0, "weapon", trueDamage ? "phys" : hitKind);
         /* Чутьё: криты копят стаки. Полный замах может оглушить. Парные клыки кровоточат. Оглушающая ярость — от 3 стаков. */
         if (crit) skAdd(b, "mark", skv(b, "mark_passive", "max"));
-        if (rolled.windup && skOn(b, "windup_fx") && b.enemy.hp > 0 && Math.random() < skv(b, "windup_fx", "chance") / 100) {
-          b.enemy.statuses.stunAp = Math.min(4, b.enemy.statuses.stunAp + 1);
-          push(b, `Полный замах: ${b.enemy.def.name} пропустит ход.`, "p");
-        }
         if (ws.id === "twin_fangs" && skOn(b, "rush_fx") && b.enemy.hp > 0) {
           applyEnemyStatus(b, "bleed", skv(b, "rush_fx", "rounds"), skillDotTick("bleed", b.p.level, b.enemy.maxHp));
-        }
-        if (furyBefore >= 3 && skOn(b, "rage_fx") && b.enemy.hp > 0 && Math.random() < skv(b, "rage_fx", "chance") / 100) {
-          b.enemy.statuses.stunAp = Math.min(4, b.enemy.statuses.stunAp + 1);
-          push(b, `Оглушающая ярость: ${b.enemy.def.name} оглушён на ход.`, "p");
         }
         if (markEchoDue(b, crit)) {
           const echo = calcWeaponRoll(b, 1, 0, { skill: true, tech: ws.id });
@@ -5349,8 +5521,10 @@ function actInternal(b0: BattleState, a: PlayerAction, takeTurn: boolean): Battl
       b.p.firstAttackDone = true;
       b.skillNoMiss = false;
       b.p.statuses.ignoreArmorNow = 0;
-      /* Приём тратит стаки: Размах оставляет часть озлобления, Метка тратит все чутьё, Приговор — шипы. */
-      if (ws.id === "rage_sweep" && skOn(b, "rage_tech")) sks(b, "fury", Math.min(skOn(b, "rage_up") ? skv(b, "rage_up", "keep") : 0, furyBefore));
+      /* Приём тратит стаки: Размах оставляет часть озлобления, Метка тратит все чутьё, Приговор — шипы; Стихийный удар — заряды. */
+      if (furyBefore > 0) sks(b, "fury", 0);
+      if (chargeBefore > 0) sks(b, "charge", 0);
+      if (ELEMENTAL_EFFECTS.has(eff ?? "")) gainNatureCharge(b);
       if (eff === "guaranteed_crit" && skOn(b, "mark_tech")) sks(b, "mark", 0);
       if (ws.id === "bulwark_verdict" && skOn(b, "verdict_tech")) sks(b, "spikes", Math.min(skOn(b, "verdict_up") ? skv(b, "verdict_up", "keep") : 0, skc(b, "spikes")));
       if (eff === "first_strike") sks(b, "quietMissed", 0);
@@ -5367,8 +5541,12 @@ function actInternal(b0: BattleState, a: PlayerAction, takeTurn: boolean): Battl
       }
       if (ws.id === "bulwark_answer" && skOn(b, "answer_fx") && b.enemy.hp > 0) applyEnemyBreak(b, skv(b, "answer_fx", "armor"), 0, 2, "Сломанный ответ");
       if (ws.id === "bulwark_verdict" && skOn(b, "verdict_fx") && b.enemy.hp > 0) applyEnemyBreak(b, skv(b, "verdict_fx", "armor"), 0, 2, "Сломанная броня");
-      if (ws.id === "skull_split" && skOn(b, "thirst_fx") && b.enemy.hp > 0) {
-        applyEnemyStatus(b, "bleed", skv(b, "thirst_fx", "rounds"), skillDotTick("bleed", b.p.level, b.enemy.maxHp));
+      /* Раздробление (Великан N2): приём сбивает броню врага. Сбивающий удар (Природа N2): снимает один положительный эффект врага. */
+      if (hits > 0 && skOn(b, "giant_n2") && b.enemy.hp > 0) applyEnemyBreak(b, 0, 0.25, skv(b, "giant_n2", "rounds"), "Раздробление");
+      if (hits > 0 && skOn(b, "nature_n2") && b.enemy.hp > 0 && Math.random() < skv(b, "nature_n2", "chance") / 100) applyDepletion(b, 0);
+      /* Кровавый удар (N2): приём с уроном накладывает кровотечение. */
+      if (skOn(b, "berserk_n2") && dealtTotal > 0 && b.enemy.hp > 0) {
+        applyEnemyStatus(b, "bleed", skv(b, "berserk_n2", "rounds"), skillDotTick("bleed", b.p.level, b.enemy.maxHp));
       }
       if (ws.id === "shadow_snare" && skOn(b, "shade_fx") && b.enemy.hp > 0 && Math.random() < skv(b, "shade_fx", "chance") / 100) {
         b.enemy.statuses.stunAp = Math.min(4, b.enemy.statuses.stunAp + 1);
@@ -5399,6 +5577,24 @@ function actInternal(b0: BattleState, a: PlayerAction, takeTurn: boolean): Battl
           push(b, `Щит из брони Упора: поглотит ${shield} урона.`, "p");
         }
         push(b, `Стена щитов: Защита и +${wallArmor} брони до конца боя.`, "p");
+      } else if (eff === "giant_strike" || eff === "giant_weight") {
+        /* Удар великана и Гнёт: рана на себя и сломанная броня врага на 2 раунда. */
+        selfWound(b, 2);
+        applyEnemyBreak(b, 0, 0.25, 2, "Сломанная броня");
+      } else if (eff === "giant_heavy") {
+        selfWeaken(b, 1);
+      } else if (eff === "giant_stone") {
+        b.p.guard = true;
+        b.p.statuses.stoneRounds = 1;
+        const stoneBarrier = Math.round(2 * Math.min(TECHNIQUE_STAT_CAP, b.p.stats.str));
+        b.p.barrier = (b.p.barrier ?? 0) + stoneBarrier;
+        push(b, `Каменная стойка: защита на 2 хода и барьер ${stoneBarrier}.`, "p");
+        selfWeaken(b, 1);
+      } else if (eff === "nature_cover") {
+        const coverBarrier = Math.round(2 * Math.min(TECHNIQUE_STAT_CAP, b.p.stats.str));
+        b.p.barrier = (b.p.barrier ?? 0) + coverBarrier;
+        b.p.statuses.coverRounds = 2;
+        push(b, `Лесной покров: барьер ${coverBarrier}, +20% сопротивления магии на 2 раунда.`, "p");
       } else if (eff === "chill") {
         const chill = magicDot(b, "chill", techValue(ws, 2), skillDotTick("chill", b.p.level, b.enemy.maxHp));
         applyEnemyStatus(b, "chill", chill.rounds, chill.tick);
@@ -7542,11 +7738,15 @@ export function combatReadout(b: BattleState, tech: WeaponSkillDef | null = b.p.
   let techMin: number | null = null;
   let techMax: number | null = null;
   if (techSkill) {
-    if (techSkill.effect === "double_attack") {
+    if (techSkill.effect === "double_attack" || techSkill.effect === "berserk_vortex") {
       /* Каждый из ударов — обычная атака: без бонуса приёма и без пассивного раскрытия техники. */
-      const hits = scaleIntegerByLevel(2, techSkill.level ?? 1);
-      const rawHitMin = Math.max(1, Math.round((baseMin + totalFlat) * totalMult));
-      const rawHitMax = Math.max(1, Math.round((baseMax + totalFlat) * totalMult));
+      const hits = techSkill.effect === "berserk_vortex" ? 2 : scaleIntegerByLevel(2, techSkill.level ?? 1);
+      /* Озлобление: Кровавый вихрь (T4) заполняет его до максимума, Яростный размах (T1) тратит текущие стаки — как в бою. */
+      const furyNow = techSkill.effect === "berserk_vortex" && skOn(b, "berserk_t4") ? BERSERK_FURY_MAX
+        : techSkill.id === "rage_sweep" && skOn(b, "berserk_t1") ? skc(b, "fury") : 0;
+      const furyM = 1 + (furyNow * BERSERK_FURY_PER_STACK) / 100;
+      const rawHitMin = Math.round(Math.max(1, Math.round((baseMin + totalFlat) * totalMult)) * furyM);
+      const rawHitMax = Math.round(Math.max(1, Math.round((baseMax + totalFlat) * totalMult)) * furyM);
       /* Пробитие берёт только первый удар; остальные идут через броню. */
       const firstMin = damageAfterEnemyDefense(b, rawHitMin, "phys", { preview: true, pierce: pierceNext });
       const firstMax = damageAfterEnemyDefense(b, rawHitMax, "phys", { preview: true, pierce: pierceNext });
@@ -7575,8 +7775,14 @@ export function combatReadout(b: BattleState, tech: WeaponSkillDef | null = b.p.
       const savedIgnore = b.p.statuses.ignoreArmorNow;
       if (techSkill.effect === "shadow_behind") b.p.statuses.ignoreArmorNow = 1;
       const techPierce = kind === "phys" && pierceNext;
-      techMin = damageAfterEnemyDefense(b, Math.max(1, Math.round((baseMin + totalFlat + tech) * totalMult * skillM)), kind, { preview: true, pierce: techPierce });
-      techMax = damageAfterEnemyDefense(b, Math.max(1, Math.round((baseMax + totalFlat + tech) * totalMult * skillM)), kind, { preview: true, pierce: techPierce });
+      /* Природа и Великан: множители, которые бой применяет к каждому удару (стихия врага — не учтена). */
+      const spentCharge = techSkill.id === "nature_strike" ? skc(b, "charge") : 0;
+      const prevMult = techniqueExtraMultNow(b, techSkill, spentCharge)
+        * (ELEMENTAL_EFFECTS.has(techSkill.effect ?? "") ? elementalBonusNow(b) : 1)
+        * (techSkill.id === "nature_strike" ? 1 + (spentCharge * NATURE_CHARGE_PER_STACK) / 100 : 1)
+        * (techSkill.effect === "elemental_pair" ? 2 : 1);
+      techMin = damageAfterEnemyDefense(b, Math.max(1, Math.round((baseMin + totalFlat + tech) * totalMult * skillM * prevMult)), kind, { preview: true, pierce: techPierce });
+      techMax = damageAfterEnemyDefense(b, Math.max(1, Math.round((baseMax + totalFlat + tech) * totalMult * skillM * prevMult)), kind, { preview: true, pierce: techPierce });
       b.p.statuses.ignoreArmorNow = savedIgnore;
     }
   }
@@ -7759,7 +7965,7 @@ export function combatReadout(b: BattleState, tech: WeaponSkillDef | null = b.p.
   const apBase = b.p.ap;
   const stamina = b.p.stamina;
   const staminaMax = b.p.staminaMax;
-  const ap = Math.max(1, apBase + (haste > 0 ? 1 : 0) + b.p.statuses.shadowStep);
+  const ap = Math.max(1, apBase + (haste > 0 ? 1 : 0) + b.p.statuses.shadowStep + berserkExtraAp(b));
 
   return {
     biome: b.biome,

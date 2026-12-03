@@ -302,6 +302,12 @@ const GLYPHS: Record<EffectIconId, ReactElement> = {
       <path d="M4.8 4.8a10 10 0 0 0 0 14.4M19.2 4.8a10 10 0 0 1 0 14.4" />
     </>
   ),
+  charge: (
+    <>
+      <circle cx="12" cy="12" r="3.2" />
+      <path d="M12 3v3.2M12 17.8V21M3 12h3.2M17.8 12H21M5.6 5.6l2.3 2.3M16.1 16.1l2.3 2.3M18.4 5.6l-2.3 2.3M7.9 16.1l-2.3 2.3" />
+    </>
+  ),
   unknown: (
     <>
       <circle cx="12" cy="12" r="8.4" />

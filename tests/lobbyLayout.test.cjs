@@ -125,7 +125,7 @@ test("«Развитие»: без уровня и опыта; вкладки и
 test("навыки: каждая ветка — отдельная строка", () => {
   const { SkillsPanel } = load("src/components/SkillsPanel.tsx", "skills-panel");
   const html = renderToStaticMarkup(React.createElement(SkillsPanel, {
-    player: makePlayer({ archetype: "barbarian", level: 8, skillRanks: {} }), onRank: noop,
+    player: makePlayer({ archetype: "bulwark", level: 8, skillRanks: {} }), onRank: noop,
   }));
   /* Дерево как на картинке: корень сверху, три ветки-колонки рядом, узлы цепочкой с линиями. */
   assert.ok(html.includes("items-start justify-center"), "ветки колонками в ряд, от корня");

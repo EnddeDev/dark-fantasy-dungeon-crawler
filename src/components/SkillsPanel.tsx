@@ -158,7 +158,7 @@ function BranchColumn({
       <div className={`h-5 w-px ${LINE}`} />
       {header}
       <div className={`h-4 w-px ${LINE}`} />
-      {branch.id === "blood" ? (
+      {BLOOD_LIKE_BRANCHES.includes(branch.id) ? (
         <BloodTree branch={branch} tileProps={tileProps} />
       ) : (
         <StandardBranch branch={branch} tileProps={tileProps} />
@@ -195,7 +195,11 @@ function StandardBranch({ branch, tileProps }: { branch: SkillBranchDef; tilePro
 }
 
 /** «Кровавый путь»: три под-ветки сходятся в «Призыве пакта», за ним — «Короткий пакт». */
+/** Ветки с деревом «три под-ветки → приём-сходимость → спец-узел». */
+const BLOOD_LIKE_BRANCHES = ["blood", "berserk", "giant", "nature"];
+
 function BloodTree({ branch, tileProps }: { branch: SkillBranchDef; tileProps: TileProps }) {
+  const prefix = branch.id;
   const node = (id: string): SkillNodeDef => {
     const found = branch.nodes.find((n) => n.id === id);
     if (!found) throw new Error(`нет узла ${id}`);
@@ -207,49 +211,49 @@ function BloodTree({ branch, tileProps }: { branch: SkillBranchDef; tileProps: T
       <div className="flex items-start gap-6">
         <div className="flex flex-col items-center">
           <div className="mb-1 font-mono text-[0.7rem] uppercase tracking-wide text-mute">обычный урон</div>
-          <NodeTile node={node("blood_p1")} {...tileProps} />
+          <NodeTile node={node(`${prefix}_p1`)} {...tileProps} />
           {stem}
           <div className="flex items-start gap-3">
             <div className="flex flex-col items-center">
-              <NodeTile node={node("blood_p3")} {...tileProps} />
+              <NodeTile node={node(`${prefix}_p3`)} {...tileProps} />
               {stem}
-              <NodeTile node={node("blood_t1")} {...tileProps} />
+              <NodeTile node={node(`${prefix}_t1`)} {...tileProps} />
             </div>
             <div className="flex flex-col items-center">
-              <NodeTile node={node("blood_n1")} {...tileProps} />
+              <NodeTile node={node(`${prefix}_n1`)} {...tileProps} />
             </div>
           </div>
         </div>
         <div className="flex flex-col items-center">
           <div className="mb-1 font-mono text-[0.7rem] uppercase tracking-wide text-mute">урон от приёмов</div>
-          <NodeTile node={node("blood_p2")} {...tileProps} />
+          <NodeTile node={node(`${prefix}_p2`)} {...tileProps} />
           {stem}
           <div className="flex items-start gap-3">
             <div className="flex flex-col items-center">
-              <NodeTile node={node("blood_p4")} {...tileProps} />
+              <NodeTile node={node(`${prefix}_p4`)} {...tileProps} />
               {stem}
-              <NodeTile node={node("blood_t2")} {...tileProps} />
+              <NodeTile node={node(`${prefix}_t2`)} {...tileProps} />
             </div>
             <div className="flex flex-col items-center">
-              <NodeTile node={node("blood_n2")} {...tileProps} />
+              <NodeTile node={node(`${prefix}_n2`)} {...tileProps} />
             </div>
           </div>
         </div>
         <div className="flex flex-col items-center">
           <div className="mb-1 font-mono text-[0.7rem] uppercase tracking-wide text-mute">защита</div>
-          <NodeTile node={node("blood_p5")} {...tileProps} />
+          <NodeTile node={node(`${prefix}_p5`)} {...tileProps} />
           {stem}
-          <NodeTile node={node("blood_p6")} {...tileProps} />
+          <NodeTile node={node(`${prefix}_p6`)} {...tileProps} />
           {stem}
-          <NodeTile node={node("blood_t3")} {...tileProps} />
+          <NodeTile node={node(`${prefix}_t3`)} {...tileProps} />
         </div>
       </div>
       {/* Сходимость: три приёма ведут к одному «Призыву пакта». */}
       <div className={`h-px w-[70%] ${LINE}`} />
       {stem}
-      <NodeTile node={node("blood_t4")} {...tileProps} />
+      <NodeTile node={node(`${prefix}_t4`)} {...tileProps} />
       {stem}
-      <NodeTile node={node("blood_p7")} {...tileProps} />
+      <NodeTile node={node(`${prefix}_p7`)} {...tileProps} />
     </div>
   );
 }

@@ -17,6 +17,8 @@ function bundle(entry, name) {
 const skills = bundle("src/game/archetypeSkills.ts", "archetypeSkills");
 const content = bundle("src/game/content.ts", "content");
 const progression = bundle("src/game/progression.ts", "progression");
+/* Ветки «Кровавый путь» и варвара (13 узлов, другая структура) проверяются отдельно. */
+const BIG_BRANCHES = new Set(["blood", "berserk", "giant", "nature"]);
 const archetypes = bundle("src/game/archetypes.ts", "archetypes");
 const battle = bundle("src/game/battle.ts", "battle");
 const save = bundle("server/save.ts", "save");
@@ -58,13 +60,14 @@ test("очки характеристик не растут после 10 уро
   assert.equal(at11.player.statPoints, 0, "после 10 уровня очки характеристик не начисляются");
 });
 
-test("дерево: шесть архетипов, три ветки по четыре узла (колдун: плюс «Кровавый путь»)", () => {
-  assert.equal(skills.SKILL_NODES.length, 81);
-  assert.equal(new Set(skills.SKILL_NODES.map((n) => n.id)).size, 81, "id узлов уникальны");
+test("дерево: шесть архетипов, три ветки по четыре узла (колдун: плюс «Кровавый путь», варвар: плюс «Берсерк»)", () => {
+  assert.equal(skills.SKILL_NODES.length, 108);
+  assert.equal(new Set(skills.SKILL_NODES.map((n) => n.id)).size, 108, "id узлов уникальны");
   for (const arch of archetypes.ARCHETYPE_ORDER) {
-    const branches = skills.skillBranchesOf(arch).filter((b) => b.id !== "blood");
-    /* У колдуна две обычные ветки: «Запас крови» убран, «Кровавый путь» — отдельная ветка. */
-    assert.equal(branches.length, arch === "warlock" ? 2 : 3, `архетип ${arch}: ветки`);
+    const branches = skills.skillBranchesOf(arch).filter((b) => !BIG_BRANCHES.has(b.id));
+    /* У колдуна две обычные ветки: «Запас крови» убран, «Кровавый путь» — отдельная ветка.
+     * Варвар: три ветки по 13 узлов («Берсерк», «Великан», «Природная ярость») проверяются в berserk.test.cjs. */
+    assert.equal(branches.length, arch === "warlock" ? 2 : arch === "barbarian" ? 0 : 3, `архетип ${arch}: ветки`);
     for (const br of branches) {
       assert.deepEqual(br.nodes.map((n) => n.kind), ["passive", "technique", "upgrade", "effect"], br.id);
       const [passive, tech, up, fx] = br.nodes;
@@ -112,9 +115,36 @@ test("Кровавый путь: ранг не выше maxRank; снятие р
   assert.equal(skills.skillRankOf(cleared, "blood_p3"), 0, "потомок сбрасывается вместе с родителем");
 });
 
+test("Берсерк: 9 пассивок, 4 приёма, сходимость в Кровавом вихре, Звериный расчёт — спец", () => {
+  const berserk = skills.skillBranchById("berserk");
+  assert.ok(berserk, "ветка есть");
+  assert.equal(berserk.archetype, "barbarian");
+  assert.equal(berserk.nodes.filter((n) => n.kind === "passive").length, 9);
+  assert.equal(berserk.nodes.filter((n) => n.kind === "technique").length, 4);
+  const byId = Object.fromEntries(berserk.nodes.map((n) => [n.id, n]));
+  assert.deepEqual(skills.skillParentIds(byId.berserk_t4), ["berserk_t1", "berserk_t2", "berserk_t3"], "T4 требует все три под-ветки");
+  assert.equal(byId.berserk_p1.maxRank, 3);
+  assert.equal(byId.berserk_p3.maxRank, 2);
+  assert.equal(byId.berserk_p7.maxRank, 1);
+  assert.equal(byId.berserk_t1.technique, "rage_sweep");
+  assert.equal(byId.berserk_t2.technique, "skull_split");
+  assert.equal(byId.berserk_t4.technique, "berserk_vortex");
+  assert.equal(skills.skillParentIds(byId.berserk_p7)[0], "berserk_t4", "Звериный расчёт после Кровавого вихря");
+});
+
+test("Берсерк: сходимость — T4 открывается, только когда открыты T1, T2 и T3", () => {
+  const base = hero({ level: 15, archetype: "barbarian", skillRanks: {} });
+  const ranks = (ids) => ids.reduce((p, id) => skills.setSkillRank(p, id, 1), base);
+  const onlyTwo = ranks(["berserk_p1", "berserk_p3", "berserk_t1", "berserk_p2", "berserk_p4", "berserk_t2"]);
+  assert.equal(skills.setSkillRank(onlyTwo, "berserk_t4", 1), onlyTwo, "без T3 Вихрь закрыт");
+  const three = ranks(["berserk_p1", "berserk_p3", "berserk_t1", "berserk_p2", "berserk_p4", "berserk_t2", "berserk_p5", "berserk_p6", "berserk_t3"]);
+  const open = skills.setSkillRank(three, "berserk_t4", 1);
+  assert.equal(skills.skillRankOf(open, "berserk_t4"), 1, "с тремя под-ветками Вихрь открыт");
+});
+
 test("каждый приём дерева — существующая техника оружия", () => {
   const techniques = skills.SKILL_NODES.filter((n) => n.technique).map((n) => n.technique);
-  assert.equal(techniques.length, 21, "по одному приёму на ветку; у колдуна «Кровавый путь» четыре");
+  assert.equal(techniques.length, 30, "четыре приёма на ветку: у колдуна «Кровавый путь», у варвара «Берсерк», «Великан», «Природная ярость»");
   for (const id of techniques) assert.ok(content.WEAPON_TECHNIQUES[id], `техника ${id} есть`);
 });
 
@@ -130,38 +160,38 @@ test("setSkillRank: узел требует открытого предыдущ�
   const down = skills.setSkillRank(p2, "wall_passive", 0);
   assert.equal(skills.skillRankOf(down, "wall_tech"), 0, "снижение пассива сбрасывает приём");
   assert.equal(skills.skillPointsAvailable(down), 2, "оба очка вернулись");
-  assert.equal(skills.setSkillRank(base, "rage_passive", 1), base, "узел чужого архетипа");
+  assert.equal(skills.setSkillRank(base, "berserk_p1", 1), base, "узел чужого архетипа");
   assert.equal(skills.setSkillRank(p1, "wall_passive", 4), p1, "ранг выше 3");
   assert.equal(skills.setSkillRank(p1, "wall_passive", -1), p1, "ранг ниже 0");
 });
 
 test("skillNum: число узла по рангу; ранг 0 — нет эффекта", () => {
-  assert.equal(skills.skillNum({ rage_passive: 0 }, "rage_passive", "max"), 0);
-  assert.equal(skills.skillNum({ rage_passive: 1 }, "rage_passive", "max"), 2);
-  assert.equal(skills.skillNum({ rage_passive: 3 }, "rage_passive", "max"), 4);
-  assert.equal(skills.skillNodeText(skills.skillNodeById("rage_passive"), 2).includes("Максимум стаков: 3"), true);
+  assert.equal(skills.skillNum({ berserk_p2: 0 }, "berserk_p2", "pct"), 0);
+  assert.equal(skills.skillNum({ berserk_p2: 1 }, "berserk_p2", "pct"), 10);
+  assert.equal(skills.skillNum({ berserk_p2: 3 }, "berserk_p2", "pct"), 20);
+  assert.equal(skills.skillNodeText(skills.skillNodeById("berserk_p1"), 2).includes("максимум 5"), true);
 });
 
 test("активные ранги: только узлы своего архетипа и открытые", () => {
   const p = hero({
     level: 15,
     archetype: "barbarian",
-    skillRanks: { rage_passive: 3, thirst_passive: 2, wall_passive: 3, rage_tech: 0 },
+    skillRanks: { berserk_p1: 3, berserk_p2: 2, wall_passive: 3, berserk_t1: 0 },
   });
-  assert.deepEqual(skills.activeSkillRanks(p), { rage_passive: 3, thirst_passive: 2 });
+  assert.deepEqual(skills.activeSkillRanks(p), { berserk_p1: 3, berserk_p2: 2 });
 });
 
 test("сервер: узлы чужого архетипа отбрасываются, лишние очки отклоняются, ранг обрезается", () => {
   const ok = save.sanitizePlayer(
-    hero({ level: 15, archetype: "barbarian", skillRanks: { rage_passive: 3, rage_tech: 2, wall_passive: 3 } }),
+    hero({ level: 15, archetype: "barbarian", skillRanks: { berserk_p1: 3, berserk_p3: 2, berserk_t1: 1, wall_passive: 3 } }),
   );
-  assert.deepEqual(ok.skillRanks, { rage_passive: 3, rage_tech: 2 });
+  assert.deepEqual(ok.skillRanks, { berserk_p1: 3, berserk_p3: 2, berserk_t1: 1 });
   assert.throws(
-    () => save.sanitizePlayer(hero({ level: 6, archetype: "barbarian", skillRanks: { rage_passive: 3, rage_tech: 2 } })),
+    () => save.sanitizePlayer(hero({ level: 6, archetype: "barbarian", skillRanks: { berserk_p1: 3, berserk_p3: 2, berserk_t1: 1 } })),
     /очки навыков/,
   );
-  assert.equal(save.sanitizePlayer(hero({ level: 15, archetype: "barbarian", skillRanks: { rage_passive: 6 } })).skillRanks.rage_passive, 3);
-  assert.equal(save.sanitizePlayer(hero({ level: 15, archetype: "barbarian", skillRanks: { rage_passive: -1 } })).skillRanks.rage_passive, undefined);
+  assert.equal(save.sanitizePlayer(hero({ level: 15, archetype: "barbarian", skillRanks: { berserk_p1: 6 } })).skillRanks.berserk_p1, 3);
+  assert.equal(save.sanitizePlayer(hero({ level: 15, archetype: "barbarian", skillRanks: { berserk_p1: -1 } })).skillRanks.berserk_p1, undefined);
   assert.equal(save.sanitizePlayer(hero({ level: 16 })).level, 15);
 });
 
@@ -203,43 +233,23 @@ function withFixedRandom(fn) {
 }
 
 test("в бою у героя ранги узлов своего архетипа", () => {
-  const p = hero({ level: 15, archetype: "bulwark", skillRanks: { wall_passive: 3, answer_passive: 2, rage_passive: 3 } });
+  const p = hero({ level: 15, archetype: "bulwark", skillRanks: { wall_passive: 3, answer_passive: 2, berserk_p1: 3 } });
   const b = battle.newBattle(p, 2, false, "classic", 0, 0);
   assert.deepEqual(b.p.skillRanks, { wall_passive: 3, answer_passive: 2 });
 });
 
-test("Озлобление: каждый удар врага даёт стак, не больше пассива (ранг 1 → 2)", () => {
+test("Озлобление: каждый удар врага даёт стак, не больше пассива (ранг 1 → 5)", () => {
   withFixedRandom(() => {
-    const b = fixedFight(hero({ level: 15, archetype: "barbarian", skillRanks: { rage_passive: 1 } }));
+    const b = fixedFight(hero({ level: 15, archetype: "barbarian", skillRanks: { berserk_p1: 1 } }));
     let s = b;
-    for (let i = 0; i < 3; i++) {
+    for (let i = 0; i < 7; i++) {
       s.queue = ["e", "p"];
       s.idx = 0;
       s.enemy.announced = "attack";
       s = battle.enemyStep(s);
     }
-    assert.equal(s.p.skillState.fury, 2);
+    assert.equal(s.p.skillState.fury, 5);
   });
-});
-
-test("Кровавый след (ранг 2): 8% нанесённого урона возвращается здоровьем", () => {
-  const withSkill = withFixedRandom(() => {
-    const b = fixedFight(hero({ level: 15, archetype: "barbarian", skillRanks: { thirst_passive: 2 } }));
-    b.queue = ["p"];
-    b.idx = 0;
-    b.p.hp = 100;
-    b.p.stamina = b.p.staminaMax;
-    b.p.concentration = 0;
-    b.p.hands = [];
-    b.enemy.armor = 0;
-    b.enemy.hp = 500;
-    b.enemy.statuses.stunAp = 0;
-    return battle.playerAct(b, { type: "attack" });
-  });
-  const dealt = 500 - withSkill.enemy.hp;
-  assert.ok(dealt > 0, "удар прошёл");
-  assert.ok(withSkill.p.hp > 100, "урон вернулся здоровьем");
-  assert.ok(withSkill.p.hp - 100 <= Math.max(1, Math.round(dealt * 0.08)) + 1, "не больше 8% урона");
 });
 
 test("Упор: каждый ход в защите подряд добавляет броню до максимума (ранг 2: +3, макс. +9)", () => {

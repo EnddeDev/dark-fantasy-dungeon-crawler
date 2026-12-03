@@ -33,10 +33,10 @@ function render(player) {
 }
 
 test("дерево навыков: корень сверху, три ветки, по четыре узла на каждую", () => {
-  const p = { ...PlayerFactory.createInitial(), archetype: "barbarian", level: 15, skillRanks: {} };
+  const p = { ...PlayerFactory.createInitial(), archetype: "bulwark", level: 15, skillRanks: {} };
   const html = render(p);
-  assert.ok(html.includes(ARCHETYPES.barbarian.name), "архетип показан корнем");
-  const branches = archetypeSkills.skillBranchesOf("barbarian");
+  assert.ok(html.includes(ARCHETYPES.bulwark.name), "архетип показан корнем");
+  const branches = archetypeSkills.skillBranchesOf("bulwark");
   assert.equal(branches.length, 3, "у архетипа три ветки");
   for (const br of branches) {
     assert.ok(html.includes(br.name), `ветка «${br.name}» показана`);
@@ -48,16 +48,30 @@ test("дерево навыков: корень сверху, три ветки,
   assert.equal(tiles.length, 13, "12 плиток узлов (3 ветки × 4) и корень-архетип");
 });
 
-test("дерево навыков: описание узла открывается по нажатию, без выбора — подсказка", () => {
+test("дерево навыков: варвар — три ветки по 13 узлов в одной раскладке с корнем", () => {
   const p = { ...PlayerFactory.createInitial(), archetype: "barbarian", level: 15, skillRanks: {} };
+  const html = render(p);
+  const branches = archetypeSkills.skillBranchesOf("barbarian");
+  assert.equal(branches.length, 3, "у варвара три ветки");
+  for (const branch of branches) {
+    assert.ok(html.includes(branch.name), `ветка «${branch.name}» показана`);
+    for (const node of branch.nodes) assert.ok(html.includes(node.name), `узел «${node.name}» показан`);
+  }
+  const tiles = html.match(/aria-pressed="(true|false)"/g) ?? [];
+  const nodes = branches.reduce((sum, b) => sum + b.nodes.length, 0);
+  assert.equal(tiles.length, nodes + 1, `${nodes} плиток узлов и корень-архетип`);
+});
+
+test("дерево навыков: описание узла открывается по нажатию, без выбора — подсказка", () => {
+  const p = { ...PlayerFactory.createInitial(), archetype: "bulwark", level: 15, skillRanks: {} };
   const html = render(p);
   assert.ok(html.includes("Нажмите на узел или на архетип"), "без выбора стоит подсказка");
 });
 
 test("дерево навыков: ранги отображаются на плитках, закрытые узлы приглушены", () => {
-  const branch = archetypeSkills.skillBranchesOf("barbarian")[0];
+  const branch = archetypeSkills.skillBranchesOf("bulwark")[0];
   const passive = branch.nodes[0];
-  const p = { ...PlayerFactory.createInitial(), archetype: "barbarian", level: 15, skillRanks: { [passive.id]: 2 } };
+  const p = { ...PlayerFactory.createInitial(), archetype: "bulwark", level: 15, skillRanks: { [passive.id]: 2 } };
   const html = render(p);
   assert.ok(html.includes("2/3"), "ранг 2 из 3 показан на плитке");
   assert.ok(html.includes("opacity-50"), "узлы за закрытыми родителями приглушены");

@@ -23,6 +23,7 @@ import {
   oilTickDamage,
 } from "./statusEffects";
 import { isBattleCurse } from "./traps";
+import { BERSERK_FURY_MAX, BERSERK_FURY_PER_STACK, NATURE_CHARGE_MAX, NATURE_CHARGE_PER_STACK, skillNum } from "./archetypeSkills";
 
 /* ─────────────────────────────  ИКОНКИ  ───────────────────────────── */
 
@@ -33,7 +34,7 @@ export const EFFECT_ICON_IDS = [
   "noHeal", "sealItems", "sealSkills", "sealAttack", "guard", "fury",
   "depleted", "regen", "thorns", "oil", "frost", "acid", "blind", "resist", "vamp_hits", "unknown",
   "slow", "beat", "weaken", "shatter", "drain",
-  "rot", "noEvade", "eruption", "echo",
+  "rot", "noEvade", "eruption", "echo", "charge",
 ] as const;
 
 export type EffectIconId = (typeof EFFECT_ICON_IDS)[number];
@@ -194,6 +195,40 @@ export function playerEffectChips(b: BattleState): EffectChip[] {
       id: "rage", name: "Ярость", polarity: "good", rounds: s.rage,
       details: [`Урон растёт от недостающего здоровья: +${Math.round(rageStep * 100)}% за каждые 10%.`],
       boosts: [{ stat: "Урон", value: `+${pct(rageBonus)}` }],
+      highlight: "dmg", color: EFFECT_COLORS.buff,
+    });
+  }
+  /* Озлобление (Берсерк): стаки на герое, копятся от ударов врага, тратятся приёмами. */
+  const fury = b.p.skillState?.fury ?? 0;
+  if (fury > 0) {
+    const furyPct = skillNum(b.p.skillRanks, "berserk_p1", "pct");
+    chips.push({
+      id: "fury", name: "Озлобление", polarity: "good", rounds: null, unit: "до траты",
+      badge: `×${fury}`,
+      details: [
+        `Копится от ударов врага, до ${BERSERK_FURY_MAX} стаков. Обычная атака стаки не тратит.`,
+        ...(furyPct > 0 ? [`Обычная атака: +${furyPct}% урона за стак.`] : []),
+        `Яростный размах тратит все стаки: +${BERSERK_FURY_PER_STACK}% урона за стак. Кровавый вихрь доводит до максимума и тратит.`,
+      ],
+      boosts: furyPct > 0 ? [{ stat: "Урон атаки", value: `+${fury * furyPct}%` }] : [],
+      highlight: "dmg", color: EFFECT_COLORS.buff,
+    });
+  }
+  /* Стихийные заряды (Природа): +1 за каждый стихийный приём, тратит Стихийный удар. */
+  const charges = b.p.skillState?.charge ?? 0;
+  if (charges > 0) {
+    const elemPct = skillNum(b.p.skillRanks, "nature_p3", "pct");
+    const shieldPct = skillNum(b.p.skillRanks, "nature_p6", "pct");
+    chips.push({
+      id: "charge", name: "Стихийные заряды", polarity: "good", rounds: null, unit: "до траты",
+      badge: `×${charges}`,
+      details: [
+        `Копится: +1 за каждый стихийный приём, до ${NATURE_CHARGE_MAX}.`,
+        `Стихийный удар тратит все заряды: +${NATURE_CHARGE_PER_STACK}% урона за заряд.`,
+        ...(elemPct > 0 ? [`Вихрь ярости: +${elemPct}% стихийного урона за заряд.`] : []),
+        ...(shieldPct > 0 ? [`Щит ярости: каждый новый заряд даёт барьер ${shieldPct}% макс. ОЗ.`] : []),
+      ],
+      boosts: elemPct > 0 ? [{ stat: "Стихийный урон", value: `+${charges * elemPct}%` }] : [],
       highlight: "dmg", color: EFFECT_COLORS.buff,
     });
   }
