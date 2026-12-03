@@ -97,9 +97,10 @@ test("weapon techniques section lists every technique and epic skill", () => {
   for (const name of [
     "Ответ бастиона",
     "Приговор лат",
-    "Кровавый расчёт",
     "Яростный размах",
     "Раскол черепа",
+    "Ярый отпор",
+    "Кровавый вихрь",
     "Метка смерти",
     "Парные клыки",
     "Удар открытия",
@@ -151,7 +152,7 @@ test("weapon techniques section lists every technique and epic skill", () => {
   ]) {
     assert.ok(section.includes(name), `missing technique ${name}`);
   }
-  assert.match(section, /Всего приёмов оружия<b[^>]*> 56</);
+  assert.match(section, /Всего приёмов оружия<b[^>]*> 65</);
   for (const name of ["Огненный шар", "Кровавое копьё", "Эгида пепла", "Теневой росчерк", "Дыхание склепа"]) {
     assert.ok(section.includes(name), `missing epic skill ${name}`);
   }

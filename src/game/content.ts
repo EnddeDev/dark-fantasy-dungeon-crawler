@@ -652,7 +652,8 @@ export interface WeaponSkillDef {
     | "bleed" | "pierce" | "guard" | "chill" | "sunder" | "stun" | "leech" | "poison"
     | "armor_damage" | "guard_wall" | "missing_hp" | "enemy_missing" | "double_attack"
     | "guaranteed_crit" | "first_strike" | "debuff_damage" | "counter_thrust"
-    | "skill_leech" | "curse_brand" | "create_scroll" | "full_guard" | "buff_break"
+    | "skill_leech" | "berserk_guard" | "berserk_vortex" | "giant_strike" | "giant_heavy" | "giant_stone" | "giant_weight"
+    | "elemental_strike" | "elemental_blast" | "elemental_pair" | "nature_cover" | "curse_brand" | "create_scroll" | "full_guard" | "buff_break"
     | "blood_oath" | "blood_veil" | "pact_call"
     | TechniqueEffect;
   desc: string;
@@ -1295,7 +1296,7 @@ const ARCHETYPE_GEAR: GearBaseDef[] = [
     dmg: [24, 39], hp: 26, level: 5, minFloor: 5, idIntReq: 5, idGoldCost: 120,
     desc: "Двуручная секира втрое тяжелее одноручного топора. Не защищает — заставляет бить первым и последним.",
     preferredEpic: "blood_lance",
-    weaponSkill: { id: "blood_reckoning", name: "Кровавый расчёт", intReq: 4, cooldown: 3, scaleStat: "str", scaleMult: 3.0, effect: "missing_hp", desc: "Урон оружия + 3.0×СИЛ; за каждые 10% недостающего здоровья +6% урона (до 60%)." },
+    weaponSkill: { id: "rage_sweep", name: "Яростный размах", intReq: 4, cooldown: 3, scaleStat: "str", scaleMult: 2.4, effect: "double_attack", desc: "Два обычных удара подряд без дополнительного бонуса; каждый отдельно бросает крит, оглушение и эффекты от удара. Тратит все стаки Озлобления: +4% урона за стак." },
   },
   {
     id: "blood_hide", name: "Шкура кровавого зверя", slot: "body", gearClass: "medium", stat: "str", archetype: "barbarian",
@@ -1346,8 +1347,18 @@ export const GEAR_BASES: Record<string, GearBaseDef> = normalizeGearBases([
 const ARCHETYPE_TECHNIQUES: WeaponSkillDef[] = [
   { id: "bulwark_wall", name: "Стена щитов", intReq: 3, cooldown: 3, scaleStat: "str", scaleMult: 1.6, effect: "guard_wall", desc: "Урон оружия + 1.6×СИЛ; Защита на 2 хода и +4 брони до конца боя." },
   { id: "bulwark_verdict", name: "Приговор лат", intReq: 4, cooldown: 2, scaleStat: "str", scaleMult: 2.2, effect: "armor_damage", desc: "Урон оружия + 2.2×СИЛ и +75% брони к урону." },
-  { id: "rage_sweep", name: "Яростный размах", intReq: 4, cooldown: 3, scaleStat: "str", scaleMult: 2.4, effect: "double_attack", desc: "Два обычных удара подряд без дополнительного бонуса; каждый отдельно бросает крит, оглушение и эффекты от удара." },
-  { id: "skull_split", name: "Раскол черепа", intReq: 5, cooldown: 3, scaleStat: "str", scaleMult: 3.2, effect: "enemy_missing", desc: "Урон оружия + 3.2×СИЛ; за каждые 10% недостающего здоровья врага +6% урона (до 60%)." },
+  { id: "rage_sweep", name: "Яростный размах", intReq: 4, cooldown: 3, scaleStat: "str", scaleMult: 2.4, effect: "double_attack", desc: "Два обычных удара подряд без дополнительного бонуса; каждый отдельно бросает крит, оглушение и эффекты от удара. Тратит все стаки Озлобления: +4% урона за стак." },
+  { id: "skull_split", name: "Раскол черепа", intReq: 5, cooldown: 3, scaleStat: "str", scaleMult: 3.2, effect: "enemy_missing", desc: "Урон оружия + 3.2×СИЛ; за каждые 10% недостающего здоровья врага +6% урона (до 60%; «Предел раскола» поднимает потолок)." },
+  { id: "berserk_guard", name: "Ярый отпор", intReq: 4, cooldown: 3, scaleStat: "str", scaleMult: 1.0, effect: "berserk_guard", desc: "Защита до начала твоего следующего хода. Пока она держится, каждый удар врага даёт 2 стака Озлобления." },
+  { id: "berserk_vortex", name: "Кровавый вихрь", intReq: 5, cooldown: 4, scaleStat: "str", scaleMult: 2.4, effect: "berserk_vortex", desc: "Озлобление сразу до максимума; два обычных удара подряд, тратят стаки Озлобления." },
+  { id: "giant_strike", name: "Удар великана", intReq: 4, cooldown: 3, scaleStat: "str", scaleMult: 2.0, effect: "giant_strike", desc: "Урон оружия + 2×СИЛ. На себя «Рана» на 2 раунда, на врага «Сломанная броня» на 2 раунда." },
+  { id: "giant_heavy", name: "Грузовой удар", intReq: 5, cooldown: 3, scaleStat: "str", scaleMult: 2.4, effect: "giant_heavy", desc: "Урон оружия + 2.4×СИЛ. На себя «Слабость» на 1 раунд." },
+  { id: "giant_stone", name: "Каменная стойка", intReq: 4, cooldown: 3, scaleStat: "str", scaleMult: 2.0, effect: "giant_stone", desc: "Защита на 2 хода и барьер на удвоенную СИЛ. На себя «Слабость» на 1 раунд." },
+  { id: "giant_weight", name: "Гнёт великана", intReq: 5, cooldown: 4, scaleStat: "str", scaleMult: 2.4, effect: "giant_weight", desc: "Урон оружия + 2.4×СИЛ; +5% урона за каждый негативный эффект на герое. На себя «Рана» и на врага «Сломанная броня» на 2 раунда." },
+  { id: "nature_strike", name: "Стихийный удар", intReq: 4, cooldown: 3, scaleStat: "str", scaleMult: 2.0, effect: "elemental_strike", magic: true, desc: "Урон оружия + 2×СИЛ стихийным уроном (огонь, лёд или кислота). Тратит все стихийные заряды: +3% урона за заряд. Каждый стихийный приём даёт заряд (до 5)." },
+  { id: "nature_blast", name: "Стихийный взрыв", intReq: 5, cooldown: 3, scaleStat: "str", scaleMult: 2.2, effect: "elemental_blast", magic: true, desc: "Урон оружия + 2.2×СИЛ магическим стихийным уроном." },
+  { id: "nature_cover", name: "Лесной покров", intReq: 4, cooldown: 4, scaleStat: "str", scaleMult: 2.0, effect: "nature_cover", desc: "Барьер на удвоенную СИЛ и +20% сопротивления магии на 2 хода." },
+  { id: "nature_awaken", name: "Пробуждение", intReq: 5, cooldown: 4, scaleStat: "str", scaleMult: 2.0, effect: "elemental_pair", magic: true, desc: "Стихийный удар по врагу двумя разными стихиями подряд." },
   { id: "twin_fangs", name: "Парные клыки", intReq: 3, cooldown: 2, scaleStat: "agi", scaleMult: 1.7, effect: "double_attack", desc: "Два обычных удара подряд без дополнительного бонуса; каждый отдельно бросает крит, оглушение и эффекты от удара." },
   { id: "opening_strike", name: "Удар открытия", intReq: 4, cooldown: 3, scaleStat: "agi", scaleMult: 2.4, effect: "first_strike", desc: "Урон оружия + 2.4×ЛОВ; в первые 2 раунда урон приёма удваивается." },
   { id: "venom_chain", name: "Ядовитая цепь", intReq: 3, cooldown: 2, scaleStat: "agi", scaleMult: 1.6, effect: "poison", desc: "Урон оружия + 1.6×ЛОВ и отравление на 3 раунда." },
@@ -1398,7 +1409,7 @@ export function weaponTechniqueDesc(ws: WeaponSkillDef, ranks?: Record<string, n
 export const TECHNIQUE_POOL: Record<string, string[]> = {
   abyss: ["void_reap", "pact_drain", "soul_reprise", "blood_veil"],
   bulwark_mace: ["bulwark_answer", "bulwark_wall", "bulwark_verdict"],
-  barbarian_greataxe: ["blood_reckoning", "rage_sweep", "skull_split"],
+  barbarian_greataxe: ["rage_sweep", "skull_split", "berserk_vortex", "berserk_guard", "giant_strike", "giant_heavy", "giant_stone", "giant_weight", "nature_strike", "nature_blast", "nature_cover", "nature_awaken"],
   assassin_stiletto: ["death_mark", "twin_fangs", "opening_strike"],
   duelist_kusarigama: ["shadow_snare", "venom_chain", "empty_step"],
   warlock_scepter: ["pact_drain", "curse_brand", "soul_reprise", "blood_oath", "pact_call"],

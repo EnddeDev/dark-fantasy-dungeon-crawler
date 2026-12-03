@@ -3471,7 +3471,7 @@ test("каждый приём оружия выпадает вместе с пр
   }
   const missing = Object.keys(techniques).filter((id) => !seen.has(id));
   assert.deepEqual(missing, [], `приёмы не выпадают: ${missing.join(", ")}`);
-  assert.equal(Object.keys(techniques).length, 56, "34 новых + архетипные + Жатва бездны + Кровавый путь (3)");
+  assert.equal(Object.keys(techniques).length, 65, "34 новых + архетипные + Жатва бездны + Кровавый путь (3) + Берсерк (2 новых) + Великан и Природа (8 новых)");
 });
 
 test("приём всегда считает от той характеристики, которую требует предмет", () => {
