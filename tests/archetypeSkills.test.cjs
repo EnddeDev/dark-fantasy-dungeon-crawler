@@ -18,7 +18,7 @@ const skills = bundle("src/game/archetypeSkills.ts", "archetypeSkills");
 const content = bundle("src/game/content.ts", "content");
 const progression = bundle("src/game/progression.ts", "progression");
 /* Ветки «Кровавый путь» и варвара (13 узлов, другая структура) проверяются отдельно. */
-const BIG_BRANCHES = new Set(["blood", "berserk", "giant", "nature", "wall", "light", "fighter"]);
+const BIG_BRANCHES = new Set(["blood", "berserk", "giant", "nature", "wall", "light", "fighter", "toxin", "unseen", "scout"]);
 const archetypes = bundle("src/game/archetypes.ts", "archetypes");
 const battle = bundle("src/game/battle.ts", "battle");
 const save = bundle("server/save.ts", "save");
@@ -61,14 +61,15 @@ test("очки характеристик не растут после 10 уро
 });
 
 test("дерево: шесть архетипов; обычные ветки по четыре узла; большие ветки проверяются отдельно", () => {
-  assert.equal(skills.SKILL_NODES.length, 136);
-  assert.equal(new Set(skills.SKILL_NODES.map((n) => n.id)).size, 136, "id узлов уникальны");
+  assert.equal(skills.SKILL_NODES.length, 163);
+  assert.equal(new Set(skills.SKILL_NODES.map((n) => n.id)).size, 163, "id узлов уникальны");
   for (const arch of archetypes.ARCHETYPE_ORDER) {
     const branches = skills.skillBranchesOf(arch).filter((b) => !BIG_BRANCHES.has(b.id));
     /* У колдуна две обычные ветки: «Запас крови» убран, «Кровавый путь» — отдельная ветка.
      * Варвар: три ветки по 13 узлов («Берсерк», «Великан», «Природная ярость») проверяются в berserk.test.cjs. */
-    /* Бастион: «Ответ» и «Приговор» удалены; «Стена» и «Священный свет» — большие ветки (проверяются в bulwark.test.cjs). */
-    assert.equal(branches.length, arch === "warlock" ? 2 : arch === "barbarian" || arch === "bulwark" ? 0 : 3, `архетип ${arch}: ветки`);
+    /* Бастион: «Ответ» и «Приговор» удалены; «Стена» и «Священный свет» — большие ветки (проверяются в bulwark.test.cjs).
+     * Ассасин: три ветки по 13 узлов (проверяются в assassin.test.cjs). */
+    assert.equal(branches.length, arch === "warlock" ? 2 : arch === "barbarian" || arch === "bulwark" || arch === "assassin" ? 0 : 3, `архетип ${arch}: ветки`);
     for (const br of branches) {
       assert.deepEqual(br.nodes.map((n) => n.kind), ["passive", "technique", "upgrade", "effect"], br.id);
       const [passive, tech, up, fx] = br.nodes;
@@ -145,7 +146,7 @@ test("Берсерк: сходимость — T4 открывается, тол
 
 test("каждый приём дерева — существующая техника оружия", () => {
   const techniques = skills.SKILL_NODES.filter((n) => n.technique).map((n) => n.technique);
-  assert.equal(techniques.length, 40, "приёмы дерева: колдун «Кровавый путь», варвар (3 ветки), бастион «Стена» (5, в т.ч. «Ответ бастиона»), «Священный свет» (4) и «Универсальный боец» (4 связки); старые «Ответ» и «Приговор» удалены");
+  assert.equal(techniques.length, 49, "приёмы дерева: колдун «Кровавый путь», варвар (3 ветки), бастион «Стена» (5, в т.ч. «Ответ бастиона»), ассасин (12), «Священный свет» (4) и «Универсальный боец» (4 связки); старые «Ответ» и «Приговор» удалены");
   for (const id of techniques) assert.ok(content.WEAPON_TECHNIQUES[id], `техника ${id} есть`);
 });
 
@@ -274,21 +275,3 @@ test("Копящаяся броня: +armor за каждый раунд боя 
   });
 });
 
-test("Тихий шаг (ранг 3, шанс 20%): в первые 2 раунда промах врага — без урона", () => {
-  const b = fixedFight(hero({ level: 15, archetype: "assassin", skillRanks: { quiet_passive: 3 } }));
-  b.round = 1;
-  b.queue = ["e", "p"];
-  b.idx = 0;
-  b.enemy.announced = "attack";
-  /* Бросок 0.1 < шанс 20%: промах. */
-  const orig = Math.random;
-  Math.random = () => 0.1;
-  let next;
-  try {
-    next = battle.enemyStep(b);
-  } finally {
-    Math.random = orig;
-  }
-  assert.equal(next.p.hp, 300, "промах не наносит урона");
-  assert.equal(next.p.skillState.quietMissed, 1, "промах открывает Удар открытия");
-});
