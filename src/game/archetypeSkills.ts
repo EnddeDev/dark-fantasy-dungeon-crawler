@@ -130,31 +130,6 @@ const BRANCH_INITS: BranchInit[] = [
     fx: { name: "Пакт без платы", desc: "Следующий приём не тратит 3% ОЗ на плату." },
   },
 
-  // ── Архимаг: кадило ──
-  {
-    id: "quill", archetype: "archmage", name: "Перо",
-    desc: "Созданные в бою свитки усиливают магию и поджигают врага.",
-    passive: { name: "Перо", desc: "Каждый созданный в бою свиток даёт +{pct}% магического урона до конца боя (максимум +{max}%).", values: { pct: [1, 2, 3], max: [15, 20, 25] } },
-    tech: { name: "Слово творения", technique: "word_creation", desc: "Урон оружия + 2,4×ИНТ; создаёт свиток и сразу применяет его. Созданный свиток получает бонус Пера к своей силе." },
-    up: { name: "Вторая строка", desc: "Второй свиток создаётся с шансом {chance}%.", values: { chance: [20, 35, 50] } },
-    fx: { name: "Горящая строка", desc: "Применённый свиток накладывает горение на {rounds} раунда(ов).", values: { rounds: [1, 2, 3] } },
-  },
-  {
-    id: "barrier", archetype: "archmage", name: "Барьерный слой",
-    desc: "Свитки дают барьер, защита впитывает магию и гаснет огнём.",
-    passive: { name: "Барьерный слой", desc: "Каждый созданный свиток даёт +{barrier} магического барьера.", values: { barrier: [10, 20, 30] } },
-    tech: { name: "Слово защиты", technique: "warding_word", desc: "Полная защита на 2 хода. Барьер сохраняется и поглощает магический урон первым, пока защита действует." },
-    up: { name: "Крепкий барьер", desc: "Барьер ×{mult} от полученного урона.", values: { mult: [1, 1.5, 2] } },
-    fx: { name: "Угасающий щит", desc: "Когда защита заканчивается, враг горит {rounds} раунда(ов).", values: { rounds: [2, 3, 4] } },
-  },
-  {
-    id: "extra", archetype: "archmage", name: "Лишний свиток",
-    desc: "Иногда свиток создаётся дважды, буря свитков применяет всё.",
-    passive: { name: "Лишний свиток", desc: "Каждый {every}-й созданный в бою свиток создаётся дважды.", values: { every: [4, 3, 2] } },
-    tech: { name: "Буря свитков", technique: "scroll_tempest", desc: "Урон оружия + 2,8×ИНТ; создаёт 2 свитка и применяет один. Если пассив сработал в этом ходу, создаётся третий." },
-    up: { name: "Два свитка", desc: "Применяются оба свитка." },
-    fx: { name: "Сила бури", desc: "Свитки Бури получают +{power} к силе.", values: { power: [1, 2, 3] } },
-  },
 ];
 
 /**
@@ -689,7 +664,119 @@ const DUEL_MASTER_BRANCH: SkillBranchDef = {
   nodes: DUEL_MASTER_NODES,
 };
 
-export const SKILL_BRANCHES: SkillBranchDef[] = [...BRANCH_INITS.map(buildBranch), BLOOD_BRANCH, BERSERK_BRANCH, GIANT_BRANCH, NATURE_BRANCH, WALL_BRANCH, LIGHT_BRANCH, COMBO_BRANCH, TOXIN_BRANCH, UNSEEN_BRANCH, SCOUT_BRANCH, HUNTER_BRANCH, ARTIST_BRANCH, DUEL_MASTER_BRANCH];
+// ── Архимаг (ИНТ): три ветки по 13 узлов; P1, P2, P5 — входы; T4 — сходимость; P7 — спец ──
+const ELEMENT_NODES: SkillNodeDef[] = [
+  { id: "element_p1", branch: "element", archetype: "archmage", kind: "passive", maxRank: 3, requires: null, name: "Пламя",
+    desc: "Приёмы магией поджигают врага с шансом {chance}% на 2 раунда.", values: { chance: [10, 15, 20] } },
+  { id: "element_p2", branch: "element", archetype: "archmage", kind: "passive", maxRank: 3, requires: null, name: "Мороз",
+    desc: "Приёмы магией морозят врага с шансом {chance}% на 2 раунда.", values: { chance: [10, 15, 20] } },
+  { id: "element_p5", branch: "element", archetype: "archmage", kind: "passive", maxRank: 3, requires: null, name: "Угасающий щит",
+    desc: "Когда защита заканчивается, враг горит {rounds} раунда(ов).", values: { rounds: [2, 3, 4] } },
+  { id: "element_n1", branch: "element", archetype: "archmage", kind: "passive", maxRank: 2, requires: "element_p1", name: "Жаркий след",
+    desc: "Горение наносит врагу +{pct}% урона за тик.", values: { pct: [10, 20, 20] } },
+  { id: "element_p3", branch: "element", archetype: "archmage", kind: "passive", maxRank: 2, requires: "element_p1", name: "Пылающий удар",
+    desc: "Приёмы по горящему врагу +{pct}% урона.", values: { pct: [5, 10, 10] } },
+  { id: "element_n2", branch: "element", archetype: "archmage", kind: "passive", maxRank: 2, requires: "element_p2", name: "Ледяная корка",
+    desc: "Повторное обморожение продлевает его на +{rounds} раунда(ов).", values: { rounds: [1, 2, 2] } },
+  { id: "element_p4", branch: "element", archetype: "archmage", kind: "passive", maxRank: 2, requires: "element_p2", name: "Стылый удар",
+    desc: "Приёмы по замороженному врагу +{pct}% урона.", values: { pct: [5, 10, 10] } },
+  { id: "element_p6", branch: "element", archetype: "archmage", kind: "passive", maxRank: 2, requires: "element_p5", name: "Жар угасания",
+    desc: "Горение от «Угасающего щита» +{rounds} раунда(ов).", values: { rounds: [1, 2, 2] } },
+  { id: "element_t1", branch: "element", archetype: "archmage", kind: "technique", maxRank: 1, requires: "element_p3", name: "Слово защиты",
+    desc: "Полная защита на 2 хода. Барьер сохраняется и поглощает магический урон первым, пока защита действует.", technique: "warding_word", values: {} },
+  { id: "element_t2", branch: "element", archetype: "archmage", kind: "technique", maxRank: 1, requires: "element_p4", name: "Ледяной шип",
+    desc: "Урон оружия + 2,2×ИНТ; обморожение на 3 раунда.", technique: "ice_spike", values: {} },
+  { id: "element_t3", branch: "element", archetype: "archmage", kind: "technique", maxRank: 1, requires: "element_p6", name: "Огненная стена",
+    desc: "Урон оружия + 1,8×ИНТ; горение на 3 раунда; полная защита на 1 ход.", technique: "fire_wall", values: {} },
+  { id: "element_t4", branch: "element", archetype: "archmage", kind: "technique", maxRank: 1, requires: null, requiresAll: ["element_t1", "element_t2", "element_t3"], name: "Стихийный вихрь",
+    desc: "Урон оружия + 2,6×ИНТ; горение и обморожение на 3 раунда; если враг горит и заморожен одновременно, урон ×1,3.", technique: "elemental_vortex", values: {} },
+  { id: "element_p7", branch: "element", archetype: "archmage", kind: "passive", maxRank: 1, requires: "element_t4", name: "Слово созидания — стихия",
+    desc: "«Слово созидания» накладывает горение и обморожение на 3 раунда вместо одного эффекта.", values: {} },
+];
+
+const SCHOLAR_NODES: SkillNodeDef[] = [
+  { id: "scholar_p1", branch: "scholar", archetype: "archmage", kind: "passive", maxRank: 3, requires: null, name: "Перо",
+    desc: "Каждый созданный в бою свиток даёт +{pct}% магического урона до конца боя (максимум +{max}%).", values: { pct: [1, 2, 3], max: [15, 20, 25] } },
+  { id: "scholar_p2", branch: "scholar", archetype: "archmage", kind: "passive", maxRank: 3, requires: null, name: "Барьерный слой",
+    desc: "Каждый созданный свиток даёт +{barrier} магического барьера.", values: { barrier: [10, 20, 30] } },
+  { id: "scholar_p5", branch: "scholar", archetype: "archmage", kind: "passive", maxRank: 3, requires: null, name: "Лишний свиток",
+    desc: "Каждый {every}-й созданный в бою свиток создаётся дважды.", values: { every: [4, 3, 2] } },
+  { id: "scholar_n1", branch: "scholar", archetype: "archmage", kind: "passive", maxRank: 2, requires: "scholar_p1", name: "Тонкое перо",
+    desc: "Потолок «Пера» +{cap}%.", values: { cap: [5, 10, 10] } },
+  { id: "scholar_p3", branch: "scholar", archetype: "archmage", kind: "passive", maxRank: 2, requires: "scholar_p1", name: "Вторая строка",
+    desc: "Создание свитка с шансом {chance}% создаёт ещё один.", values: { chance: [20, 35, 35] } },
+  { id: "scholar_n2", branch: "scholar", archetype: "archmage", kind: "passive", maxRank: 2, requires: "scholar_p2", name: "Щитовой отзвук",
+    desc: "Барьер от свитка удваивается с шансом {chance}%.", values: { chance: [15, 25, 25] } },
+  { id: "scholar_p4", branch: "scholar", archetype: "archmage", kind: "passive", maxRank: 2, requires: "scholar_p2", name: "Закладка",
+    desc: "В начале хода барьер +{barrier}, если он уже есть.", values: { barrier: [5, 10, 10] } },
+  { id: "scholar_p6", branch: "scholar", archetype: "archmage", kind: "passive", maxRank: 2, requires: "scholar_p5", name: "Вихрь",
+    desc: "«Буря свитков» применяет свитки дважды с шансом {chance}%.", values: { chance: [15, 25, 25] } },
+  { id: "scholar_t1", branch: "scholar", archetype: "archmage", kind: "technique", maxRank: 1, requires: "scholar_p3", name: "Слово творения",
+    desc: "Урон оружия + 2,4×ИНТ; создаёт свиток и сразу применяет его. Созданный свиток получает бонус «Пера».", technique: "word_creation", values: {} },
+  { id: "scholar_t2", branch: "scholar", archetype: "archmage", kind: "technique", maxRank: 1, requires: "scholar_p4", name: "Пламенная строка",
+    desc: "Урон оружия + 2,2×ИНТ; создаёт свиток; если на враге горит, создаёт второй.", technique: "flame_line", values: {} },
+  { id: "scholar_t3", branch: "scholar", archetype: "archmage", kind: "technique", maxRank: 1, requires: "scholar_p6", name: "Буря свитков",
+    desc: "Урон оружия + 2,8×ИНТ; создаёт 2 свитка и применяет один; если «Лишний свиток» сработал в ходу, создаётся третий.", technique: "scroll_tempest", values: {} },
+  { id: "scholar_t4", branch: "scholar", archetype: "archmage", kind: "technique", maxRank: 1, requires: null, requiresAll: ["scholar_t1", "scholar_t2", "scholar_t3"], name: "Большой свод",
+    desc: "Урон оружия + 2,6×ИНТ; создаёт 2 свитка и применяет оба.", technique: "grand_scroll", values: {} },
+  { id: "scholar_p7", branch: "scholar", archetype: "archmage", kind: "passive", maxRank: 1, requires: "scholar_t4", name: "Слово созидания — свод",
+    desc: "«Слово созидания» создаёт 2 свитка и применяет оба.", values: {} },
+];
+
+const FORBIDDEN_NODES: SkillNodeDef[] = [
+  { id: "forbidden_p1", branch: "forbidden", archetype: "archmage", kind: "passive", maxRank: 3, requires: null, name: "Цена знания",
+    desc: "Приёмы магией стоят {pct}% макс. ОЗ героя; урон приёмов магией +{dmg}%.", values: { pct: [2, 3, 4], dmg: [5, 8, 12] } },
+  { id: "forbidden_p2", branch: "forbidden", archetype: "archmage", kind: "passive", maxRank: 3, requires: null, name: "Чужая порча",
+    desc: "Приёмы магией накладывают на врага проклятие с шансом {chance}% на 2 раунда.", values: { chance: [10, 15, 20] } },
+  { id: "forbidden_p5", branch: "forbidden", archetype: "archmage", kind: "passive", maxRank: 3, requires: null, name: "Запретный обет",
+    desc: "Герой получает кровотечение на 1 раунд при каждом приёме магией; урон приёмов магией +{dmg}%.", values: { dmg: [8, 12, 16] } },
+  { id: "forbidden_n1", branch: "forbidden", archetype: "archmage", kind: "passive", maxRank: 2, requires: "forbidden_p1", name: "Тонкая плата",
+    desc: "Плата приёмов −{pct}% макс. ОЗ.", values: { pct: [1, 2, 2] } },
+  { id: "forbidden_p3", branch: "forbidden", archetype: "archmage", kind: "passive", maxRank: 2, requires: "forbidden_p1", name: "Отметина",
+    desc: "Каждый приём магией кладёт на врага проклятие на {rounds} раунда(ов).", values: { rounds: [1, 2, 2] } },
+  { id: "forbidden_n2", branch: "forbidden", archetype: "archmage", kind: "passive", maxRank: 2, requires: "forbidden_p2", name: "Тёмная слабость",
+    desc: "Проклятый враг получает +{pct}% урона приёмов.", values: { pct: [5, 10, 10] } },
+  { id: "forbidden_p4", branch: "forbidden", archetype: "archmage", kind: "passive", maxRank: 2, requires: "forbidden_p2", name: "Холод врага",
+    desc: "Шанс обморожения врага от приёмов магией: {chance}% на 2 раунда.", values: { chance: [10, 20, 20] } },
+  { id: "forbidden_p6", branch: "forbidden", archetype: "archmage", kind: "passive", maxRank: 2, requires: "forbidden_p5", name: "Сила отчаяния",
+    desc: "Пока ОЗ героя ниже 50%, урон приёмов +{pct}%.", values: { pct: [5, 10, 10] } },
+  { id: "forbidden_t1", branch: "forbidden", archetype: "archmage", kind: "technique", maxRank: 1, requires: "forbidden_p3", name: "Чёрная метка",
+    desc: "Урон оружия + 2,2×ИНТ; проклятие на врага на 2 раунда; кровотечение на герое на 1 раунд.", technique: "black_mark", values: {} },
+  { id: "forbidden_t2", branch: "forbidden", archetype: "archmage", kind: "technique", maxRank: 1, requires: "forbidden_p4", name: "Ледяная жертва",
+    desc: "Урон оружия + 2,4×ИНТ; обморожение на герое и враге на 2 раунда.", technique: "frost_sacrifice", values: {} },
+  { id: "forbidden_t3", branch: "forbidden", archetype: "archmage", kind: "technique", maxRank: 1, requires: "forbidden_p6", name: "Кровавая печать",
+    desc: "Урон оружия + 2,0×ИНТ; герой теряет 10% макс. ОЗ; враг получает кровотечение на 3 раунда.", technique: "blood_seal", values: {} },
+  { id: "forbidden_t4", branch: "forbidden", archetype: "archmage", kind: "technique", maxRank: 1, requires: null, requiresAll: ["forbidden_t1", "forbidden_t2", "forbidden_t3"], name: "Запретное слово",
+    desc: "Урон оружия + 3,0×ИНТ; на героя — яд на 2 раунда; на врага — проклятие, обморожение и кровотечение на 2 раунда.", technique: "forbidden_word", values: {} },
+  { id: "forbidden_p7", branch: "forbidden", archetype: "archmage", kind: "passive", maxRank: 1, requires: "forbidden_t4", name: "Слово созидания — запрет",
+    desc: "«Слово созидания» накладывает на врага проклятие и обморожение на 3 раунда, на героя — кровотечение на 2 раунда.", values: {} },
+];
+
+const ELEMENT_BRANCH: SkillBranchDef = {
+  id: "element",
+  archetype: "archmage",
+  name: "Стихийный",
+  desc: "Горение и лёд: приёмы магией поджигают и морозят врага. Три под-ветки сходятся в «Стихийном вихре».",
+  nodes: ELEMENT_NODES,
+};
+
+const SCHOLAR_BRANCH: SkillBranchDef = {
+  id: "scholar",
+  archetype: "archmage",
+  name: "Ученый",
+  desc: "Свитки: созданные в бою свитки усиливают магию и барьер. Три под-ветки сходятся в «Большом своде».",
+  nodes: SCHOLAR_NODES,
+};
+
+const FORBIDDEN_BRANCH: SkillBranchDef = {
+  id: "forbidden",
+  archetype: "archmage",
+  name: "Запретный",
+  desc: "Урон себе и негативы на себе и враге. Три под-ветки сходятся в «Запретном слове».",
+  nodes: FORBIDDEN_NODES,
+};
+
+export const SKILL_BRANCHES: SkillBranchDef[] = [...BRANCH_INITS.map(buildBranch), BLOOD_BRANCH, BERSERK_BRANCH, GIANT_BRANCH, NATURE_BRANCH, WALL_BRANCH, LIGHT_BRANCH, COMBO_BRANCH, TOXIN_BRANCH, UNSEEN_BRANCH, SCOUT_BRANCH, HUNTER_BRANCH, ARTIST_BRANCH, DUEL_MASTER_BRANCH, ELEMENT_BRANCH, SCHOLAR_BRANCH, FORBIDDEN_BRANCH];
 
 export const SKILL_NODES: SkillNodeDef[] = SKILL_BRANCHES.flatMap((b) => b.nodes);
 

@@ -94,8 +94,8 @@ test("migrateGearItem: переименованный baseId переводит�
 test("ранги навыков: старые ветки и узлы чужого архетипа отбрасываются, ранги обрезаются до 3", () => {
   assert.deepEqual(migration.migrateSkillRanks({ wall: 3, rage: 2 }, "bulwark"), {}, "старые ветки не переходят");
   assert.deepEqual(
-    migration.migrateSkillRanks({ quill_passive: 3, quill_tech: 1, rage_passive: 2 }, "archmage"),
-    { quill_passive: 3, quill_tech: 1 },
+    migration.migrateSkillRanks({ scholar_p1: 3, scholar_p3: 1, scholar_t1: 1, rage_passive: 2 }, "archmage"),
+    { scholar_p1: 3, scholar_p3: 1, scholar_t1: 1 },
     "узлы чужого архетипа не переходят",
   );
   assert.deepEqual(migration.migrateSkillRanks({ berserk_p1: 5 }, "barbarian"), { berserk_p1: 3 });

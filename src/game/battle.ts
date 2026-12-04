@@ -2102,14 +2102,74 @@ function leechShareNow(b: BattleState, ws: WeaponSkillDef): number {
   }
   return 0.25;
 }
-/** Перо: +% магического урона за созданные в бою свитки, до предела. */
+/** Перо (Ученый P1): +% магического урона за созданные в бою свитки, до предела; Тонкое перо (N1) поднимает предел. */
 function quillBonusNow(b: BattleState): number {
-  if (!skOn(b, "quill_passive")) return 0;
-  return Math.min(skv(b, "quill_passive", "max") / 100, ((b.scrollsMade ?? 0) * skv(b, "quill_passive", "pct")) / 100);
+  if (!skOn(b, "scholar_p1")) return 0;
+  const cap = skv(b, "scholar_p1", "max") + (skOn(b, "scholar_n1") ? skv(b, "scholar_n1", "cap") : 0);
+  return Math.min(cap / 100, ((b.scrollsMade ?? 0) * skv(b, "scholar_p1", "pct")) / 100);
 }
-/** Слово творения: созданный свиток получает бонус Пера к силе. */
+/** Слово творения (Ученый T1): созданный свиток получает бонус Пера к силе. */
 function quillTechMult(b: BattleState): number {
-  return skOn(b, "quill_tech") ? 1 + quillBonusNow(b) : 1;
+  return skOn(b, "scholar_t1") ? 1 + quillBonusNow(b) : 1;
+}
+
+/* Архимаг: эффекты приёмов и проков. Враг — через applyEnemyStatus (расовые иммунитеты и сопротивления),
+   герой — через immuneNote или applyPlayerDot / selfWound (иммунитеты зелья). */
+
+/** Огонь на врага тиком магии на rounds раундов. */
+function archBurnEnemy(b: BattleState, rounds: number) {
+  const dot = magicDot(b, "burn", rounds, skillDotTick("burn", b.p.level, b.enemy.maxHp));
+  applyEnemyStatus(b, "burn", dot.rounds, dot.tick);
+}
+/** Обморожение на врага; Ледяная корка (Стихийный N2) продлевает уже висящее обморожение на +N раундов. */
+function archChillEnemy(b: BattleState, rounds: number) {
+  const left = b.enemy.statuses.chill ?? 0;
+  const extend = left > 0 && skOn(b, "element_n2") ? skv(b, "element_n2", "rounds") : 0;
+  const dot = magicDot(b, "chill", Math.max(rounds, left) + extend, skillDotTick("chill", b.p.level, b.enemy.maxHp));
+  applyEnemyStatus(b, "chill", dot.rounds, dot.tick);
+}
+/** Проклятие на врага на rounds раундов. */
+function archCurseEnemy(b: BattleState, rounds: number) {
+  applyEnemyStatus(b, "curse", rounds, skillDotTick("curse", b.p.level, b.enemy.maxHp));
+}
+/** Обморожение на героя (Ледяная жертва). Иммунитет зелья не даёт наложиться. */
+function archHeroChill(b: BattleState, rounds: number) {
+  if (immuneNote(b, "chill")) return;
+  setPlayerTick(b, "chill", rounds, dotBaseTick("chill", b.enemy.level));
+  push(b, `Обморожение на тебе: ${rounds} раунда(ов).`, "p");
+}
+/** Плата здоровьем за приём: долю макс. ОЗ, но не ниже 1 ОЗ. */
+function archSelfCost(b: BattleState, pct: number) {
+  if (pct <= 0) return;
+  const before = b.p.hp;
+  b.p.hp = Math.max(1, b.p.hp - Math.max(1, Math.round((b.p.maxHp * pct) / 100)));
+  if (b.p.hp < before) push(b, `Плата приёма: −${before - b.p.hp} ОЗ.`, "p");
+}
+/**
+ * Приём магией: проки и наложения после удара.
+ * Стихийный: Пламя (P1) и Мороз (P2) — шансы поджечь и заморозить.
+ * Запретный: Чужая порча (P2), Отметина (P3), Холод врага (P4), Запретный обет (P5).
+ */
+function archmageMagicRiders(b: BattleState, ws: WeaponSkillDef) {
+  if (techniqueHitKind({ magic: ws.magic, effect: ws.effect }) !== "magic") return;
+  if (skOn(b, "element_p1") && b.enemy.hp > 0 && Math.random() < skv(b, "element_p1", "chance") / 100) {
+    archBurnEnemy(b, 2);
+    push(b, `Пламя: ${b.enemy.def.name} горит.`, "p");
+  }
+  if (skOn(b, "element_p2") && b.enemy.hp > 0 && Math.random() < skv(b, "element_p2", "chance") / 100) {
+    archChillEnemy(b, 2);
+    push(b, `Мороз: ${b.enemy.def.name} обморожен.`, "p");
+  }
+  if (skOn(b, "forbidden_p2") && b.enemy.hp > 0 && Math.random() < skv(b, "forbidden_p2", "chance") / 100) {
+    archCurseEnemy(b, 2);
+    push(b, `Чужая порча: ${b.enemy.def.name} проклят.`, "p");
+  }
+  if (skOn(b, "forbidden_p3") && b.enemy.hp > 0) archCurseEnemy(b, skv(b, "forbidden_p3", "rounds"));
+  if (skOn(b, "forbidden_p4") && b.enemy.hp > 0 && Math.random() < skv(b, "forbidden_p4", "chance") / 100) {
+    archChillEnemy(b, 2);
+    push(b, `Холод врага: ${b.enemy.def.name} обморожен.`, "p");
+  }
+  if (skOn(b, "forbidden_p5")) selfWound(b, 1);
 }
 /* Мастер ядов (ветка «toxin»), Скрытый убийца («unseen»), Лазутчик («scout»). */
 /** Срок яда Мастера ядов: Глубокий яд (N1) добавляет раунды. */
@@ -2474,6 +2534,18 @@ function techniqueExtraMultNow(b: BattleState, ws: WeaponSkillDef, spentFury: nu
   if (skOn(b, "giant_p4") && (b.enemy.statuses.breakRounds ?? 0) > 0) m *= 1 + skv(b, "giant_p4", "pct") / 100;
   if (spentFury > 0 && skOn(b, "nature_p4")) m *= 1 + skv(b, "nature_p4", "pct") / 100;
   if (LIGHT_TECH_EFFECTS.has(ws.effect ?? "") && skOn(b, "light_p2")) m *= 1 + skv(b, "light_p2", "pct") / 100;
+  /* Стихийный: Пылающий удар (P3) — по горящему врагу; Стылый удар (P4) — по замороженному; Стихийный вихрь ×1,3 при обоих. */
+  if (skOn(b, "element_p3") && (b.enemy.statuses.burn ?? 0) > 0) m *= 1 + skv(b, "element_p3", "pct") / 100;
+  if (skOn(b, "element_p4") && (b.enemy.statuses.chill ?? 0) > 0) m *= 1 + skv(b, "element_p4", "pct") / 100;
+  if (ws.effect === "elemental_vortex" && (b.enemy.statuses.burn ?? 0) > 0 && (b.enemy.statuses.chill ?? 0) > 0) m *= 1.3;
+  /* Запретный: Тёмная слабость (N2) — по проклятому врагу; Сила отчаяния (P6) — при ОЗ героя ниже 50%. */
+  if (skOn(b, "forbidden_n2") && (b.enemy.statuses.curse ?? 0) > 0) m *= 1 + skv(b, "forbidden_n2", "pct") / 100;
+  if (skOn(b, "forbidden_p6") && b.p.hp < b.p.maxHp * 0.5) m *= 1 + skv(b, "forbidden_p6", "pct") / 100;
+  /* Цена знания (P1) и Запретный обет (P5): урон приёмов магией. */
+  if (techniqueHitKind({ magic: ws.magic, effect: ws.effect }) === "magic") {
+    if (skOn(b, "forbidden_p1")) m *= 1 + skv(b, "forbidden_p1", "dmg") / 100;
+    if (skOn(b, "forbidden_p5")) m *= 1 + skv(b, "forbidden_p5", "dmg") / 100;
+  }
   return m;
 }
 
@@ -4280,17 +4352,11 @@ export function incoming(
   }
   if (!pure && b.p.statuses.fullGuard > 0) {
     flash(b, "p", "guard", 0);
-    /* Слово защиты (дерево): барьер впитывает магический урон первым; Крепкий барьер превращает блок в барьер. */
-    if (skOn(b, "barrier_tech") && kind === "magic" && raw > 0) {
+    /* Слово защиты (Стихийный T1): барьер впитывает магический урон первым. */
+    if (skOn(b, "element_t1") && kind === "magic" && raw > 0) {
       const pool = b.p.barrier ?? 0;
       const soaked = Math.min(pool, raw);
       b.p.barrier = pool - soaked;
-      const blocked = raw - soaked;
-      if (skOn(b, "barrier_up") && blocked > 0) {
-        const gained = Math.round(blocked * skv(b, "barrier_up", "mult"));
-        b.p.barrier = (b.p.barrier ?? 0) + gained;
-        push(b, `Барьер получает ${gained} из заблокированного урона.`, "p");
-      }
     }
     push(b, `Полная защита поглощает удар (${src}).`, "p");
     return false;
@@ -4537,7 +4603,7 @@ function enemyDotTick(b: BattleState, key: "bleed" | "poison" | "burn" | "chill"
     push(b, `Яд разъедает ${name}: −${d} ОЗ${stacks > 1 ? ` (${stacks} наложения)` : ""}.`, "p");
   } else if (key === "burn") {
     if (s.burn <= 0) return false;
-    const d = s.burnTick;
+    const d = Math.round(s.burnTick * (skOn(b, "element_n1") ? 1 + skv(b, "element_n1", "pct") / 100 : 1));
     b.enemy.hp -= d;
     if (d > 0) flash(b, "e", "hit", d, "fire");
     push(b, `${name} горит: −${d} ОЗ.`, "p");
@@ -4725,6 +4791,13 @@ function beginTurn(b: BattleState) {
     /* Второе дыхание тьмы (Скрытый убийца, P5): прошлый ход закончен с выносливостью 0 и комбо из двух и более разных действий —
        в этом ходу восстанавливается доля макс. выносливости. Проверка до сброса комбо и до Передышки. */
     /* Лёгкая рука (Артист, N1): каждый стак комбо восстанавливает выносливость в начале хода. */
+    /* Закладка (Ученый P4): в начале хода барьер растёт, если он уже есть. */
+    if (skOn(b, "scholar_p4") && (b.p.barrier ?? 0) > 0) {
+      const add = skv(b, "scholar_p4", "barrier");
+      b.p.barrier = (b.p.barrier ?? 0) + add;
+      b.p.barrierMax = Math.max(b.p.barrierMax ?? 0, b.p.barrier);
+      push(b, `Закладка: барьер +${add}.`, "p");
+    }
     if (isDuelist(b) && skOn(b, "artist_n1") && comboStacks(b) > 0) {
       const gain = Math.min(b.p.staminaMax - b.p.stamina, comboStacks(b) * skv(b, "artist_n1", "stam"));
       if (gain > 0) {
@@ -5042,9 +5115,10 @@ function advance(b: BattleState) {
     b.p.statuses.pactElixir = Math.max(0, b.p.statuses.pactElixir - 1);
     const guardedBefore = b.p.statuses.fullGuard > 0;
     b.p.statuses.fullGuard = Math.max(0, b.p.statuses.fullGuard - 1);
-    /* Угасающий щит (Барьерный слой): когда защита кончается, враг горит. */
-    if (guardedBefore && b.p.statuses.fullGuard === 0 && skOn(b, "barrier_fx") && b.enemy.hp > 0) {
-      applyEnemyStatus(b, "burn", skv(b, "barrier_fx", "rounds"), skillDotTick("burn", b.p.level, b.enemy.maxHp));
+    /* Угасающий щит (Стихийный P5): когда защита кончается, враг горит; Жар угасания (P6) добавляет раунды. */
+    if (guardedBefore && b.p.statuses.fullGuard === 0 && skOn(b, "element_p5") && b.enemy.hp > 0) {
+      const burnRounds = skv(b, "element_p5", "rounds") + (skOn(b, "element_p6") ? skv(b, "element_p6", "rounds") : 0);
+      applyEnemyStatus(b, "burn", burnRounds, skillDotTick("burn", b.p.level, b.enemy.maxHp));
       push(b, `Полная защита кончилась: ${b.enemy.def.name} горит.`, "p");
     }
     b.p.statuses.invulnerable = Math.max(0, b.p.statuses.invulnerable - 1);
@@ -5397,13 +5471,31 @@ function runArchetypeSpecial(b: BattleState, arch: ArchetypeId) {
   } else if (arch === "archmage") {
     const created = createScrolls(b, SPECIAL_SCROLLS);
     push(b, `Слово созидания создаёт свитки: ${created.join(", ")}.`, "p");
-    if (created.length > 0) castCreatedScroll(b, created[0]);
-    /* Слово созидания сразу накладывает на врага горение или обморожение на 3 раунда (случайно). */
+    /* Свод (P7): применяются оба свитка; иначе — один. */
+    if (skOn(b, "scholar_p7")) {
+      for (const name of created) castCreatedScroll(b, name);
+    } else if (created.length > 0) {
+      castCreatedScroll(b, created[0]);
+    }
     if (b.enemy.hp > 0) {
-      const kind = Math.random() < 0.5 ? "burn" : "chill";
-      const dot = magicDot(b, kind, 3, skillDotTick(kind, b.p.level, b.enemy.maxHp));
-      applyEnemyStatus(b, kind, dot.rounds, dot.tick);
-      push(b, `Слово созидания: ${b.enemy.def.name} ${kind === "burn" ? "горит" : "скован холодом"} на 3 раунда.`, "p");
+      if (skOn(b, "forbidden_p7")) {
+        /* Запрет (P7): на враге проклятие и обморожение на 3 раунда; на герое кровотечение на 2 раунда. */
+        archCurseEnemy(b, 3);
+        archChillEnemy(b, 3);
+        selfWound(b, 2);
+        push(b, `Слово созидания: ${b.enemy.def.name} проклят и скован холодом на 3 раунда; на тебе кровотечение на 2 раунда.`, "p");
+      } else if (skOn(b, "element_p7")) {
+        /* Стихия (P7): горение и обморожение на 3 раунда вместо одного. */
+        archBurnEnemy(b, 3);
+        archChillEnemy(b, 3);
+        push(b, `Слово созидания: ${b.enemy.def.name} горит и скован холодом на 3 раунда.`, "p");
+      } else {
+        /* Слово созидания сразу накладывает на врага горение или обморожение на 3 раунда (случайно). */
+        const kind = Math.random() < 0.5 ? "burn" : "chill";
+        const dot = magicDot(b, kind, 3, skillDotTick(kind, b.p.level, b.enemy.maxHp));
+        applyEnemyStatus(b, kind, dot.rounds, dot.tick);
+        push(b, `Слово созидания: ${b.enemy.def.name} ${kind === "burn" ? "горит" : "скован холодом"} на 3 раунда.`, "p");
+      }
     }
   }
 }
@@ -5440,15 +5532,17 @@ function createScrolls(b: BattleState, count: number): string[] {
   for (let i = 0; i < count; i++) {
     const id = pick(CREATED_SCROLLS);
     /* Лишний свиток (дерево): каждый N-й созданный в бою свиток создаётся дважды. */
-    const every = skOn(b, "extra_passive") ? skv(b, "extra_passive", "every") : 0;
+    const every = skOn(b, "scholar_p5") ? skv(b, "scholar_p5", "every") : 0;
     const copies = every > 0 && ((b.scrollsMade ?? 0) + 1) % every === 0 ? 2 : 1;
     for (let c = 0; c < copies; c++) {
       addConjured(b, id);
       b.scrollsMade = (b.scrollsMade ?? 0) + 1;
       if (copies > 1) sks(b, "extraTriggered", 1);
-      /* Барьерный слой (дерево): каждый созданный свиток даёт магический барьер. */
-      if (skOn(b, "barrier_passive")) {
-        b.p.barrier = (b.p.barrier ?? 0) + skv(b, "barrier_passive", "barrier");
+      /* Барьерный слой (Ученый P2): каждый созданный свиток даёт барьер; Щитовой отзвук (N2) иногда удваивает его. */
+      if (skOn(b, "scholar_p2")) {
+        const gain = skv(b, "scholar_p2", "barrier");
+        const doubled = skOn(b, "scholar_n2") && Math.random() < skv(b, "scholar_n2", "chance") / 100;
+        b.p.barrier = (b.p.barrier ?? 0) + (doubled ? gain * 2 : gain);
         b.p.barrierMax = Math.max(b.p.barrierMax ?? 0, b.p.barrier);
       }
       out.push(ITEMS[id]?.name ?? id);
@@ -5466,10 +5560,6 @@ function castCreatedScroll(b: BattleState, name: string, opts: { mult?: number; 
   const times = 1 + (reapply ? 1 : 0);
   for (let i = 0; i < times; i++) resolveCreatedScroll(b, def, opts);
   spendBagItem(b, id);
-  /* Горящая строка (Перо): применённый свиток поджигает врага. */
-  if (skOn(b, "quill_fx") && b.enemy.hp > 0) {
-    applyEnemyStatus(b, "burn", skv(b, "quill_fx", "rounds"), skillDotTick("burn", b.p.level, b.enemy.maxHp));
-  }
 }
 function resolveCreatedScroll(b: BattleState, def: ItemDef, opts: { mult?: number; power?: number } = {}) {
   const power = consumablePower(def, scaleStatsNow(b)) + (opts.power ?? 0);
@@ -5880,6 +5970,10 @@ function actInternal(b0: BattleState, a: PlayerAction, takeTurn: boolean): Battl
           if (skOn(b, "vitality_fx")) sks(b, "pactFree", 1);
         }
       }
+      /* Цена знания (Запретный P1): приём магией платит долю макс. ОЗ (Тонкая плата N1 снижает). */
+      if (skOn(b, "forbidden_p1") && techniqueHitKind({ magic: ws.magic, effect: eff }) === "magic") {
+        archSelfCost(b, skv(b, "forbidden_p1", "pct") - (skOn(b, "forbidden_n1") ? skv(b, "forbidden_n1", "pct") : 0));
+      }
       heroAttackStart(b, eff);
       /* Последний приём, который можно повторить (не сам Повтор). */
       b.lastRepeat = { kind: "tech", ws: { ...ws } };
@@ -6155,26 +6249,73 @@ function actInternal(b0: BattleState, a: PlayerAction, takeTurn: boolean): Battl
           applyDepletion(b);
           push(b, `Истощение ${b.enemy.def.name} на ${rounds} хода: его положительные эффекты гаснут.`, "p");
         }
-      } else if (eff === "create_scroll") {
+      } else if (eff === "create_scroll" || eff === "flame_line" || eff === "grand_scroll") {
+        /* Слово творения (Ученый T1) и Буря свитков (T3) создают и применяют свитки; Пламенная строка (T2) только создаёт; Большой свод (T4) создаёт 2 и применяет оба. */
         const tempest = ws.id === "scroll_tempest";
-        const count = scaleIntegerByLevel(tempest ? 2 : 1, ws.level ?? 1) + effectPower(b, "scroll_create");
+        const grand = eff === "grand_scroll";
+        const applies = eff !== "flame_line";
+        const count = scaleIntegerByLevel(tempest || grand ? 2 : 1, ws.level ?? 1) + effectPower(b, "scroll_create");
         sks(b, "extraTriggered", 0);
         const created = createScrolls(b, count);
-        /* Буря свитков: если лишний свиток сработал в этом ходу, создаётся третий. */
-        if (tempest && skOn(b, "extra_tech") && skc(b, "extraTriggered") > 0) created.push(...createScrolls(b, 1));
-        push(b, `Слово творения создаёт свитки: ${created.join(", ")}.`, "p");
-        /* Буря применяет оба свитка (Два свитка); Сила бури даёт свиткам бури силу. Слово творения — бонус Пера. */
-        const applyCount = tempest && skOn(b, "extra_up") ? created.length : Math.min(1, created.length);
-        for (let k = 0; k < applyCount; k++) {
-          castCreatedScroll(b, created[k], tempest ? { power: skOn(b, "extra_fx") ? skv(b, "extra_fx", "power") : 0 } : { mult: quillTechMult(b) });
+        /* Лишний свиток (P5): если сработал в этом ударе, Буря создаёт третий. */
+        if (tempest && skc(b, "extraTriggered") > 0) created.push(...createScrolls(b, 1));
+        /* Пламенная строка: если на враге горит, создаётся второй свиток. */
+        if (eff === "flame_line" && (b.enemy.statuses.burn ?? 0) > 0) created.push(...createScrolls(b, 1));
+        push(b, `${ws.name} создаёт свитки: ${created.join(", ")}.`, "p");
+        const applyCount = !applies ? 0 : grand ? created.length : Math.min(1, created.length);
+        for (let k = 0; k < applyCount; k++) castCreatedScroll(b, created[k], { mult: quillTechMult(b) });
+        /* Вихрь (Ученый P6): Буря иногда применяет свитки ещё раз, без траты. */
+        if (tempest && applyCount > 0 && skOn(b, "scholar_p6") && Math.random() < skv(b, "scholar_p6", "chance") / 100) {
+          for (let k = 0; k < applyCount; k++) {
+            const id = CREATED_SCROLLS.find((x) => ITEMS[x]?.name === created[k]);
+            if (id) resolveCreatedScroll(b, ITEMS[id], { mult: quillTechMult(b) });
+          }
+          push(b, "Вихрь: свитки применяются ещё раз.", "p");
         }
-        /* Вторая строка (Перо): иногда создаётся ещё свиток и тоже применяется. */
-        if (!tempest && skOn(b, "quill_up") && Math.random() < skv(b, "quill_up", "chance") / 100) {
+        /* Вторая строка (Ученый P3): иногда создаётся ещё свиток; если создающий приём применяет, и он применяется. */
+        if (skOn(b, "scholar_p3") && Math.random() < skv(b, "scholar_p3", "chance") / 100) {
           const extra = createScrolls(b, 1);
           push(b, `Вторая строка: создан ещё свиток — ${extra.join(", ")}.`, "p");
-          castCreatedScroll(b, extra[0], { mult: quillTechMult(b) });
+          if (applies) castCreatedScroll(b, extra[0], { mult: quillTechMult(b) });
+        }
+      } else if (eff === "ice_spike") {
+        /* Ледяной шип (Стихийный T2): обморожение на 3 раунда. */
+        if (b.enemy.hp > 0) archChillEnemy(b, 3);
+      } else if (eff === "fire_wall") {
+        /* Огненная стена (Стихийный T3): горение на 3 раунда и полная защита на 1 ход. */
+        if (b.enemy.hp > 0) archBurnEnemy(b, 3);
+        b.p.statuses.fullGuard = Math.max(b.p.statuses.fullGuard, 1);
+        push(b, "Огненная стена: полная защита на 1 ход.", "p");
+      } else if (eff === "elemental_vortex") {
+        /* Стихийный вихрь (Стихийный T4): горение и обморожение на 3 раунда. Множитель ×1,3 — в techniqueExtraMultNow. */
+        if (b.enemy.hp > 0) {
+          archBurnEnemy(b, 3);
+          archChillEnemy(b, 3);
+        }
+      } else if (eff === "black_mark") {
+        /* Чёрная метка (Запретный T1): проклятие на врага на 2 раунда; на герое кровотечение на 1 раунд. */
+        if (b.enemy.hp > 0) archCurseEnemy(b, 2);
+        selfWound(b, 1);
+      } else if (eff === "frost_sacrifice") {
+        /* Ледяная жертва (Запретный T2): обморожение на герое и враге на 2 раунда. */
+        if (b.enemy.hp > 0) archChillEnemy(b, 2);
+        archHeroChill(b, 2);
+      } else if (eff === "blood_seal") {
+        /* Кровавая печать (Запретный T3): герой теряет 10% макс. ОЗ; враг получает кровотечение на 3 раунда. */
+        archSelfCost(b, 10);
+        if (b.enemy.hp > 0) applyEnemyStatus(b, "bleed", 3, skillDotTick("bleed", b.p.level, b.enemy.maxHp));
+      } else if (eff === "forbidden_word") {
+        /* Запретное слово (Запретный T4): на герое яд на 2 раунда; на враге проклятие, обморожение и кровотечение на 2 раунда. */
+        applyPlayerDot(b, "poison", 2, dotBaseTick("poison", b.enemy.level));
+        if (b.enemy.hp > 0) {
+          archCurseEnemy(b, 2);
+          archChillEnemy(b, 2);
+          applyEnemyStatus(b, "bleed", 2, skillDotTick("bleed", b.p.level, b.enemy.maxHp));
         }
       }
+
+      /* Приёмы магией: проки после удара (Пламя, Мороз, Чужая порча, Отметина, Холод врага, Запретный обет). */
+      if (b.enemy.hp > 0 || skOn(b, "forbidden_p5")) archmageMagicRiders(b, ws);
 
       let leech = bloodDrain ? 0 : eff === "leech" ? techValue(ws, 0.4, 100) : eff === "skill_leech" ? techValue(ws, leechShareNow(b, ws), 100) : 0;
       if (eff !== "double_attack") applyVamp(b, dealtTotal, leech, "skill", trueDamage ? "magic" : "phys");

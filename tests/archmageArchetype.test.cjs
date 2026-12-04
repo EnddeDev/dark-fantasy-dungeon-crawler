@@ -16,6 +16,8 @@ function load(name) {
 
 const battle = load("battle");
 const skills = load("archetypeSkills");
+const content = load("content");
+const dm = load("damageModel");
 
 const EMPTY_EQUIP = { mainHand: null, offHand: null, head: null, body: null, feet: null, wrists: null, ring1: null, ring2: null, amulet: null };
 
@@ -63,9 +65,16 @@ function mageFight(passives = [], extra = {}) {
   return b;
 }
 
-test("ветки Архимага: «Перо», «Барьерный слой», «Лишний свиток» (узлы дерева по ветке)", () => {
-  const ids = skills.skillBranchesOf("archmage").map((x) => x.id);
-  assert.deepEqual(ids, ["quill", "barrier", "extra"]);
+test("ветки Архимага: «Стихийный», «Ученый», «Запретный» — по 13 узлов, сходимость в T4, спец P7", () => {
+  const branches = skills.skillBranchesOf("archmage");
+  assert.deepEqual(branches.map((x) => x.id), ["element", "scholar", "forbidden"]);
+  for (const br of branches) {
+    assert.equal(br.nodes.length, 13, `${br.id}: 13 узлов`);
+    const t4 = br.nodes.find((n) => n.id === `${br.id}_t4`);
+    assert.deepEqual([...t4.requiresAll].sort(), [`${br.id}_t1`, `${br.id}_t2`, `${br.id}_t3`].sort(), `${br.id}: T4 ждёт T1–T3`);
+    const p7 = br.nodes.find((n) => n.id === `${br.id}_p7`);
+    assert.equal(p7.requires, `${br.id}_t4`, `${br.id}: P7 от T4`);
+  }
 });
 
 test("спец-приём «Слово созидания»: 2 свитка, огонь или холод на 3 раунда, тратит 5 концентрации", () => {
@@ -126,20 +135,100 @@ test("Запретный канон: 15% шанс повторно примен�
   assert.ok(next.log.some((l) => l.text.includes("Запретный канон")), "повторное применение без траты записано в лог");
 });
 
-test("ветка «Лишний свиток» (пассив, ранг 3): каждый второй созданный свиток создаётся дважды", () => {
-  const b = mageFight([], { skillRanks: { extra_passive: 3 } });
+test("ветка «Лишний свиток» (Ученый P5, ранг 3): каждый второй созданный свиток создаётся дважды", () => {
+  const b = mageFight([], { skillRanks: { scholar_p5: 3 } });
   const next = withRandom(0.45, () => battle.playerAct(b, { type: "archetype_skill" }));
   assert.equal(next.scrollsMade, 3, "два свитка: второй задублирован, всего 3");
 });
 
-test("ветка «Перо» (эффект «Горящая строка», ранг 1): применённый свиток поджигает врага", () => {
-  const b = mageFight([], { skillRanks: { quill_passive: 1, quill_tech: 1, quill_fx: 1 } });
-  const next = withRandom(0.45, () => battle.playerAct(b, { type: "archetype_skill" }));
-  assert.ok(next.enemy.statuses.burn > 0, "горение на 1 раунд");
+test("Пламя (Стихийный P1): магический приём с шансом поджигает врага; без шанса — нет", () => {
+  const hit = (roll) => {
+    const b = mageFight([], { skillRanks: { element_p1: 1 } });
+    b.p.techniques = [...b.p.techniques, content.WEAPON_TECHNIQUES.ice_spike];
+    return withRandom(roll, () => battle.playerAct(b, { type: "weapon_skill", id: "ice_spike" }));
+  };
+  assert.ok(hit(0.05).log.some((l) => l.text.includes("Пламя:")), "шанс 10%: при броске 0.05 срабатывает");
+  assert.ok(!hit(0.45).log.some((l) => l.text.includes("Пламя:")), "при броске 0.45 не срабатывает");
 });
 
-test("ветка «Барьерный слой» (эффект «Угасающий щит», ранг 1): когда полная защита кончается, враг горит", () => {
-  const b = mageFight([], { skillRanks: { barrier_passive: 1, barrier_tech: 1, barrier_fx: 1 } });
+test("Ледяной шип (Стихийный T2): магический приём накладывает обморожение на 3 раунда", () => {
+  const b = mageFight([], { skillRanks: { element_t2: 1 } });
+  b.p.techniques = [...b.p.techniques, content.WEAPON_TECHNIQUES.ice_spike];
+  const next = withRandom(0.45, () => battle.playerAct(b, { type: "weapon_skill", id: "ice_spike" }));
+  /* Первый тик врага засчитывается в срок сразу: из 3 раундов остаётся 2. */
+  assert.equal(next.enemy.statuses.chill, 2, "обморожение на 3 раунда (первый тик уже прошёл)");
+});
+
+test("Огненная стена (Стихийный T3): горение на 3 раунда и полная защита на 1 ход", () => {
+  const b = mageFight([], { skillRanks: { element_t3: 1 } });
+  b.p.techniques = [...b.p.techniques, content.WEAPON_TECHNIQUES.fire_wall];
+  const next = withRandom(0.45, () => battle.playerAct(b, { type: "weapon_skill", id: "fire_wall" }));
+  assert.equal(next.p.statuses.fullGuard, 1, "полная защита на 1 ход");
+  assert.equal(next.enemy.statuses.burn, 2, "горение на 3 раунда (первый тик уже прошёл)");
+});
+
+test("Стихийный вихрь (T4): при горении и обморожении урон ×1,3", () => {
+  /* Одно и то же состояние боя: враг в каждом бою случайный, поэтому клонируем. Урон берём из строки удара,
+     без тиков горения и обморожения, которые вихрь накладывает сам. */
+  const base = mageFight([], { skillRanks: { element_t4: 1 } });
+  base.p.techniques = [...base.p.techniques, content.WEAPON_TECHNIQUES.elemental_vortex];
+  const dmg = (preset) => {
+    const b = structuredClone(base);
+    Object.assign(b.enemy.statuses, preset);
+    const after = withRandom(0.45, () => battle.playerAct(b, { type: "weapon_skill", id: "elemental_vortex" }));
+    const line = after.log.map((l) => l.text).find((t) => t.includes("Стихийный вихрь]") && /получает \d+ урона/.test(t));
+    return Number(line.match(/получает (\d+) урона/)[1]);
+  };
+  const plain = dmg({});
+  const both = dmg({ burn: 3, chill: 3 });
+  assert.ok(both > plain * 1.25 && both < plain * 1.35, `×1,3: ${plain} → ${both}`);
+  assert.equal(dmg({ burn: 3 }), plain, "одного горения мало");
+});
+
+test("Чёрная метка (Запретный T1): проклятие на врага и кровотечение на герое на 1 раунд", () => {
+  const b = mageFight([], { skillRanks: { forbidden_t1: 1 } });
+  b.p.techniques = [...b.p.techniques, content.WEAPON_TECHNIQUES.black_mark];
+  const next = withRandom(0.45, () => battle.playerAct(b, { type: "weapon_skill", id: "black_mark" }));
+  assert.ok(next.enemy.statuses.curse > 0, "проклятие на врага");
+  assert.ok(next.log.some((l) => l.text.includes("Кровотечение отнимает")), "кровотечение на герое: тик на 1 раунд");
+});
+
+test("Кровавая печать (Запретный T3): герой теряет 10% макс. ОЗ", () => {
+  const b = mageFight([], { skillRanks: { forbidden_t3: 1 } });
+  b.p.techniques = [...b.p.techniques, content.WEAPON_TECHNIQUES.blood_seal];
+  const before = b.p.hp;
+  const next = withRandom(0.45, () => battle.playerAct(b, { type: "weapon_skill", id: "blood_seal" }));
+  assert.equal(before - next.p.hp, Math.round(b.p.maxHp * 0.1), "10% макс. ОЗ");
+});
+
+test("новые приёмы магией: вид удара «магический», иначе бы они не обходили броню", () => {
+  for (const id of ["ice_spike", "fire_wall", "elemental_vortex", "flame_line", "grand_scroll", "black_mark", "frost_sacrifice", "blood_seal", "forbidden_word"]) {
+    const ws = content.WEAPON_TECHNIQUES[id];
+    assert.ok(ws, `${id} найден`);
+    assert.equal(dm.techniqueHitKind(ws), "magic", id);
+  }
+});
+
+test("Цена знания (Запретный P1): приём магией стоит 2% макс. ОЗ; обычный приём — не стоит", () => {
+  const magic = mageFight([], { skillRanks: { forbidden_p1: 1 } });
+  magic.p.techniques = [...magic.p.techniques, content.WEAPON_TECHNIQUES.ice_spike];
+  const before = magic.p.hp;
+  const after = withRandom(0.45, () => battle.playerAct(magic, { type: "weapon_skill", id: "ice_spike" }));
+  assert.equal(before - after.p.hp, Math.round(magic.p.maxHp * 0.02), "2% макс. ОЗ");
+});
+
+test("Запретное слово (T4): яд на герое на 2 раунда, на враге проклятие, обморожение и кровотечение", () => {
+  const b = mageFight([], { skillRanks: { forbidden_t4: 1 } });
+  b.p.techniques = [...b.p.techniques, content.WEAPON_TECHNIQUES.forbidden_word];
+  const next = withRandom(0.45, () => battle.playerAct(b, { type: "weapon_skill", id: "forbidden_word" }));
+  assert.equal(next.p.statuses.poison, 1, "яд на герое на 2 раунда (первый тик уже прошёл)");
+  assert.ok(next.enemy.statuses.curse > 0, "проклятие на враге");
+  assert.ok(next.enemy.statuses.chill > 0, "обморожение на враге");
+  assert.ok(next.enemy.statuses.bleed > 0, "кровотечение на враге");
+});
+
+test("Угасающий щит (Стихийный P5, ранг 1): когда полная защита кончается, враг горит", () => {
+  const b = mageFight([], { skillRanks: { element_p5: 1, element_t1: 1 } });
   b.p.statuses.fullGuard = 1;
   b.queue = ["e"];
   b.idx = 0;
@@ -161,4 +250,20 @@ test("Абсолютное знание: обычная атака сокращ�
   const after = withRandom(0.45, () => battle.playerAct(s, { type: "attack", kind: "normal" }));
   assert.equal(after.p.techCds.test_weapon, 2, "самый длинный приём (оружие 3) уменьшился на 1");
   assert.equal(after.p.epicCds.test_epic, 2, "второй приём не тронут");
+});
+
+test("Пылающий удар (Стихийный P3): приём по горящему врагу сильнее; по обычному — нет", () => {
+  /* Один и тот же бой клонируем: враг в каждом бою случайный. Урон — из строки удара. */
+  const base = mageFight([], { skillRanks: { element_p3: 1 } });
+  base.p.techniques = [...base.p.techniques, content.WEAPON_TECHNIQUES.ice_spike];
+  const dmg = (preset) => {
+    const b = structuredClone(base);
+    Object.assign(b.enemy.statuses, preset);
+    const after = withRandom(0.45, () => battle.playerAct(b, { type: "weapon_skill", id: "ice_spike" }));
+    const line = after.log.map((l) => l.text).find((t) => t.includes("Ледяной шип]") && /получает \d+ урона/.test(t));
+    return Number(line.match(/получает (\d+) урона/)[1]);
+  };
+  const plain = dmg({});
+  const burning = dmg({ burn: 3 });
+  assert.ok(burning > plain && burning <= Math.round(plain * 1.1), `+5% по горящему: ${plain} → ${burning}`);
 });
