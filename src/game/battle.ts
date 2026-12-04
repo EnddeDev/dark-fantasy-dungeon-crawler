@@ -309,6 +309,8 @@ export interface BattleState {
       noGuard?: number; throwDown?: number; shatterRounds?: number; skipTurn?: number; feint?: number; noEvade?: number; markRounds?: number;
       swingDmg?: number; echoDue?: number; eruptRounds?: number; eruptTick?: number; eruptDown?: number; eruptWither?: number;
       drainRounds?: number; drainTick?: number;
+      /** Сияние (Священный свет): раунды и величина тика — свет врагу и лечение герою. */
+      shineRounds?: number; shineTick?: number;
       /** Накал шлака: раунды; горгулья в окаменении: 1 до её следующего хода. */
       heat?: number; petrified?: number; regenBlock?: number;
       /** Орк: подготовка — следующий удар не промахивается, пока герой не в защите. Огр: замах тупой хитрости. Разведчик: уклонение после отступа. */
@@ -403,7 +405,7 @@ export interface BattleState {
     passives: string[];
     /** Навыки архетипа: ранги узлов дерева (узел → 1–3). */
     skillRanks: Record<string, number>;
-    /** Счётчики навыков в бою: стаки, броня Упора, флаги хода и раунда. */
+    /** Счётчики навыков в бою: стаки, накопленная броня Стены, флаги хода и раунда. */
     skillState: Record<string, number>;
     hit: [number, number];
     /** Итоговый шанс крита без боевых эффектов (для ведомости). */
@@ -470,8 +472,6 @@ export interface BattleState {
       stunAp: number;
       smoke: number;
       /** Ветки навыков: щит Стены щитов и раунд, в котором он выдан. */
-      wallShield?: number;
-      wallShieldRound?: number;
       /** Тень 5: раунд, в котором уже был контрудар. Уклонение в раунде: dodgedRound. */
       shadowCounterRound?: number;
       dodgedRound?: number;
@@ -502,6 +502,8 @@ export interface BattleState {
       ironTonic: number;
       /** Каменная стойка (Великан, T3): защита держится ещё один ход героя. */
       stoneRounds?: number;
+      /** Сияние на герое (Исцеление светом): раунды и величина лечения за раунд. */
+      shineRounds?: number; shineTick?: number;
       /** Лесной покров (Природа, T3): +20% сопротивления магии. */
       coverRounds?: number;
       /** Зелье регенерации: +5 здоровья за раунд. */
@@ -776,6 +778,8 @@ export function derived(pl: Player): DerivedStats {
   let barrierBonus = 0;
   let regenPerTurn = 0;
   let armorBonus = 0;
+  /* Тяжёлые предметы на герое: Тяжёлая опора (Стена, P5) даёт броню за каждый. */
+  let heavyGear = 0;
   let evadeBonus = 0;
   let hitLo = 0;
   let hitHi = 0;
@@ -790,6 +794,7 @@ export function derived(pl: Player): DerivedStats {
   for (const slot of SLOT_ORDER) {
     const g = eq[slot];
     if (!g) continue;
+    if (gearClassFor(g) === "heavy") heavyGear += 1;
     gearNames[slot] = (GEAR_BASES[g.baseId] ?? { name: "Предмет" }).name;
     const st = scaledGearStats(g);
     hpBonus += st.hp ?? 0;
@@ -945,7 +950,7 @@ export function derived(pl: Player): DerivedStats {
     if (g.passive === "assassin_shadow") firstRoundApBonus += passiveMagnitude("assassin_shadow", "ap", lvl);
     if (g.legendaryPassive === "time_weaver") firstRoundApBonus += legendaryMagnitude("time_weaver", "ap", lvl);
   }
-  const armor = Math.max(0, armorBonus) + titanArmor + bless.armor;
+  const armor = Math.max(0, armorBonus) + titanArmor + bless.armor + heavyGear * skillNum(pl.skillRanks, "wall_p5", "armor");
   const evade = staticChance(chanceLayers.evade);
   const hit: [number, number] = hitLo > 0 ? [hitLo, hitHi] : [2, 4];
   const critChance = staticChance(chanceLayers.crit);
@@ -958,7 +963,7 @@ export function derived(pl: Player): DerivedStats {
   return {
     maxHp,
     ap,
-    staminaMax: staminaMax(pl.stats),
+    staminaMax: comboStaminaMax(pl),
     hands,
     armor,
     evade,
@@ -1620,6 +1625,19 @@ function clearAllHeroNegatives(b: BattleState) {
 /** Слабость не приговор: снимает негативные эффекты героя, возвращает их число. */
 /** Негативные статусы героя, которые снимают очищения. */
 const HERO_NEGATIVE_KEYS = ["wound", "curse", "poison", "sundered", "rot", "stunAp", "sealItems", "beat", "weaken", "shatter", "slow", "drain", "burn", "chill"] as const;
+/** Снимает до max негативных эффектов героя (по порядку списка), возвращает число снятых. */
+function clearHeroNegativesUpTo(b: BattleState, max: number): number {
+  const st = b.p.statuses as unknown as Record<string, number>;
+  let n = 0;
+  for (const k of HERO_NEGATIVE_KEYS) {
+    if (n >= max) break;
+    if ((st[k] ?? 0) > 0) {
+      st[k] = 0;
+      n += 1;
+    }
+  }
+  return n;
+}
 function clearHeroNegatives(b: BattleState, silent = false): number {
   const keys = HERO_NEGATIVE_KEYS;
   const st = b.p.statuses as unknown as Record<string, number>;
@@ -1690,7 +1708,7 @@ function applyEnemyBreak(b: BattleState, flat: number, pct: number, rounds: numb
 /** Приёмы, которые не атакуют сами: их нет в цикле ударов. */
 const NO_ATTACK_EFFECTS = new Set<string>([
   "fencing_pierce", "prepare", "bubble", "healing_rain", "wall", "reverse_grip", "eruption", "life_draw", "spear_forward",
-  "spark", "blood_veil", "berserk_guard", "giant_stone", "nature_cover",
+  "spark", "blood_veil", "berserk_guard", "giant_stone", "nature_cover", "sunlight_self",
 ]);
 /** Прямой урон без броска оружия: Искра, Выброс, Вытягивание жизни. */
 const DIRECT_DAMAGE_EFFECTS = new Set<string>(["spark", "eruption", "life_draw"]);
@@ -1788,6 +1806,9 @@ function techniqueDirectEffect(b: BattleState, ws: WeaponSkillDef, executeNow: b
     b.p.statuses.bloodVeilTurns = 2;
     b.p.statuses.bloodVeilAmt = (b.p.statuses.bloodVeilAmt ?? 0) + amount;
     push(b, `Кровяной покров: барьер ${amount} на 2 хода.`, "p");
+  }
+  if (eff === "sunlight_self") {
+    applyShine(b, false);
   }
   if (eff === "berserk_guard") {
     b.p.guard = true;
@@ -1910,7 +1931,8 @@ export function techniqueBonusNow(b: BattleState, ws: WeaponSkillDef): number {
   bonus = Math.round(bonus * weakenedMult(1, b.p.statuses.weaken));
   const eff = ws.effect;
   if (eff === "armor_damage") bonus += Math.round(b.p.armor * techValue(ws, armorShareNow(b, ws), 100));
-  if (eff === "advance") bonus += Math.round(b.p.armor * 0.5);
+  if (eff === "advance") bonus += Math.round(b.p.armor * (0.5 + (skOn(b, "wall_p4") ? skv(b, "wall_p4", "pct") / 100 : 0)));
+  if (eff === "light_advance") bonus += Math.round(b.p.armor * (0.5 + (skOn(b, "light_p4") ? skv(b, "light_p4", "pct") / 100 : 0)));
   if (eff === "missing_hp") bonus = Math.round(bonus * (1 + Math.min(10, Math.floor(missingHpRatio(b) * 10)) * techValue(ws, 0.06, 100)));
   if (eff === "enemy_missing") {
     /* Раскол черепа: +6% за каждые 10% недостающего здоровья врага; Предел раскола поднимает потолок. */
@@ -1963,14 +1985,9 @@ function markLimit(b: BattleState): number {
 function waitOpen(b: BattleState): boolean {
   return skOn(b, "wait_passive") && (b.p.skillState.lastAttack ?? -9) !== b.round - 1 && skc(b, "waitRound") !== b.round;
 }
-/** Доля брони в уроне приёма: Ответ бастиона (Тяжесть добавляется к доле на этом ударе), Приговор лат (+5% за шип). */
-function armorShareNow(b: BattleState, ws: WeaponSkillDef): number {
-  if (ws.id === "bulwark_verdict") return 0.75 + (skOn(b, "verdict_tech") ? skc(b, "spikes") * 0.05 : 0);
-  if (ws.id === "bulwark_answer") {
-    const base = skOn(b, "answer_up") ? skv(b, "answer_up", "share") / 100 : 0.5;
-    const weight = skOn(b, "answer_tech") ? (Math.floor(playerArmorNow(b) / 10) * skv(b, "answer_passive", "pct")) / 100 : 0;
-    return base + weight;
-  }
+/** Доля брони в уроне приёма: Ответ бастиона (50%), Приговор лат (75%). */
+function armorShareNow(_b: BattleState, ws: WeaponSkillDef): number {
+  if (ws.id === "bulwark_verdict") return 0.75;
   return 0.5;
 }
 /** Доля лечения высасывания: Отток пакта — 25%, Реприза души (×бонус Живучести при ОЗ ниже 50%). */
@@ -2135,6 +2152,68 @@ function bloodAttackRiders(b: BattleState) {
 
 /** Берсерк: Озлобление — стаки на герое, до предела; каждый стак даёт +4% урона приёмам «Яростный размах» и «Кровавый вихрь». */
 
+/** Священный свет (P1): доля обычного удара, которая идёт светом. */
+function lightSplitNow(b: BattleState, total: number): number {
+  if (!skOn(b, "light_p1") || total <= 0) return 0;
+  return Math.min(total, Math.round((total * skv(b, "light_p1", "pct")) / 100));
+}
+
+/** Световой удар: стихия «свет»; Свет исцеляет (N2) лечит героя; для обычной атаки Ослепляющая вспышка (N1) — «Обманка» на враге. */
+function lightStrike(b: BattleState, raw: number, tag: string, normalAttack: boolean): number {
+  const dealt = elementalHit(b, Math.max(1, raw), tag, "light", true);
+  if (dealt > 0 && skOn(b, "light_n2")) {
+    const heal = healPlayer(b, Math.max(1, Math.round((b.p.maxHp * skv(b, "light_n2", "pct")) / 100)));
+    if (heal > 0) push(b, `Свет исцеляет: +${heal} здоровья.`, "p");
+  }
+  /* Ослепляющая вспышка (N1): накладывает существующую «Обманку» (feint): ход врага может сорваться. */
+  if (normalAttack && dealt > 0 && b.enemy.hp > 0 && skOn(b, "light_n1") && Math.random() < skv(b, "light_n1", "chance") / 100) {
+    b.enemy.statuses.feint = 1;
+    push(b, `Ослепляющая вспышка: ${b.enemy.def.name} ослеплён («Обманка»).`, "p");
+  }
+  return dealt;
+}
+
+/** Сияние: 3 раунда. На враге — свет каждый раунд, герой лечится на нанесённое; на герое — лечение. Величина — как у других тиков. */
+function applyShine(b: BattleState, onEnemy: boolean) {
+  const tick = skillDotTick("burn", b.p.level, b.enemy.maxHp);
+  if (onEnemy) {
+    if (b.enemy.hp <= 0) return;
+    b.enemy.statuses.shineRounds = 3;
+    b.enemy.statuses.shineTick = tick;
+    push(b, `«Сияние» на ${b.enemy.def.name}: свет ${tick} каждый раунд, 3 раунда.`, "p");
+  } else {
+    b.p.statuses.shineRounds = 3;
+    b.p.statuses.shineTick = tick;
+    push(b, `«Сияние» на тебе: лечение ${tick} каждый раунд, 3 раунда.`, "p");
+  }
+}
+
+/** Сияние в конце раунда: свет врагу и лечение герою на нанесённое; у героя — лечение. Сияющая броня (P5) усиливает лечение. */
+function shineRoundTick(b: BattleState) {
+  const boost = skOn(b, "light_p5") ? 1 + skv(b, "light_p5", "pct") / 100 : 1;
+  if ((b.enemy.statuses.shineRounds ?? 0) > 0) {
+    if (b.enemy.hp > 0) {
+      const dealt = elementalHit(b, b.enemy.statuses.shineTick ?? 0, " [Сияние]", "light");
+      if (dealt > 0 && b.p.hp > 0) {
+        const heal = healPlayer(b, Math.max(1, Math.round(dealt * boost)));
+        if (heal > 0) push(b, `Сияние лечит тебя: +${heal} здоровья.`, "p");
+      }
+    }
+    b.enemy.statuses.shineRounds = (b.enemy.statuses.shineRounds ?? 0) - 1;
+  }
+  if ((b.p.statuses.shineRounds ?? 0) > 0 && b.p.hp > 0) {
+    const heal = healPlayer(b, Math.max(1, Math.round((b.p.statuses.shineTick ?? 0) * boost)));
+    if (heal > 0) push(b, `Сияние: +${heal} здоровья.`, "p");
+    b.p.statuses.shineRounds = (b.p.statuses.shineRounds ?? 0) - 1;
+  }
+}
+
+/** Стена, обычная атака: Сломанный щит (N2) — враг теряет броню на раунды. */
+function wallAttackRiders(b: BattleState) {
+  if (b.enemy.hp <= 0 || !skOn(b, "wall_n2")) return;
+  applyEnemyBreak(b, skv(b, "wall_n2", "armor"), 0, skv(b, "wall_n2", "rounds"), "Сломанный щит");
+}
+
 /** Берсерк, обычная атака после ударов: P3 (шанс кровотечения на раунд), N1 (восстановление при кровотечении на враге). */
 function berserkAttackRiders(b: BattleState) {
   if (b.enemy.hp <= 0) return;
@@ -2161,6 +2240,8 @@ function berserkExtraAp(b: BattleState): number {
 const NATURE_ELEMENTS: DamageElement[] = ["fire", "ice", "acid"];
 /** Приёмы, которые бьют стихией: стихия выбирается при ударе. */
 const ELEMENTAL_EFFECTS = new Set<string>(["elemental_strike", "elemental_blast", "elemental_pair"]);
+/** Световые приёмы Священного света: урон оружия светом; Сияние на враге — в конце приёма. */
+const LIGHT_TECH_EFFECTS = new Set<string>(["light_advance", "sunlight_enemy", "sacred_judgment"]);
 
 /** Случайные разные стихии: Пробуждение берёт две. */
 function pickElements(count: number): DamageElement[] {
@@ -2224,6 +2305,7 @@ function techniqueExtraMultNow(b: BattleState, ws: WeaponSkillDef, spentFury: nu
   if (ws.effect === "giant_weight") m *= 1 + 0.05 * heroNegativeCount(b);
   if (skOn(b, "giant_p4") && (b.enemy.statuses.breakRounds ?? 0) > 0) m *= 1 + skv(b, "giant_p4", "pct") / 100;
   if (spentFury > 0 && skOn(b, "nature_p4")) m *= 1 + skv(b, "nature_p4", "pct") / 100;
+  if (LIGHT_TECH_EFFECTS.has(ws.effect ?? "") && skOn(b, "light_p2")) m *= 1 + skv(b, "light_p2", "pct") / 100;
   return m;
 }
 
@@ -2248,7 +2330,91 @@ function natureAttackRiders(b: BattleState) {
 
 /** Стойкость: Сопротивление боли (P6 «Великана», +% за негатив героя, до 3). */
 function tenacityBonusNow(b: BattleState): number {
-  return skOn(b, "giant_p6") ? (Math.min(3, heroNegativeCount(b)) * skv(b, "giant_p6", "pct")) / 100 : 0;
+  let bonus = skOn(b, "giant_p6") ? (Math.min(3, heroNegativeCount(b)) * skv(b, "giant_p6", "pct")) / 100 : 0;
+  /* Непоколебимость (Стена, P6): стойкость, пока броня не ниже порога. */
+  if (skOn(b, "wall_p6") && playerArmorNow(b) >= WALL_P6_ARMOR) bonus += skv(b, "wall_p6", "pct") / 100;
+  /* Гибкость (Универсальный боец, P5): стойкость. */
+  if (skOn(b, "fighter_p5")) bonus += skv(b, "fighter_p5", "pct") / 100;
+  return bonus;
+}
+/** Порог брони для Непоколебимости (Стена, P6). */
+const WALL_P6_ARMOR = 20;
+
+/* Универсальный боец: комбо считает разные типы действий за ход (битовая маска в skillState.comboMask). */
+const COMBO_KIND_STRIKE = 1;
+const COMBO_KIND_TECH = 2;
+const COMBO_KIND_GUARD = 4;
+const COMBO_KIND_ITEM = 8;
+const COMBO_KIND_SPECIAL = 16;
+/** Число ударов связок (T1–T4): каждый удар — обычный, без бонуса приёма. */
+const COMBO_TECH_HITS: Record<string, number> = { combo_link: 2, combo_double: 2, combo_triple: 3, combo_storm: 4 };
+
+/** Связки: каждый удар — отдельный тип действия. Приём даёт свой тип; здесь — дополнительные типы ударов связки. */
+const COMBO_TECH_KINDS: Record<string, number> = {
+  combo_link: COMBO_KIND_STRIKE,
+  combo_double: COMBO_KIND_STRIKE | COMBO_KIND_GUARD,
+  combo_triple: COMBO_KIND_STRIKE | COMBO_KIND_SPECIAL,
+  combo_storm: COMBO_KIND_STRIKE | COMBO_KIND_SPECIAL | COMBO_KIND_GUARD,
+};
+
+/** Тип действия для комбо: удар, приём, защита, предмет, особое. Конец хода и бегство не считаются. */
+function comboKindOf(a: PlayerAction): number {
+  switch (a.type) {
+    case "attack":
+      return COMBO_KIND_STRIKE;
+    case "weapon_skill":
+    case "epic_skill":
+      return COMBO_KIND_TECH;
+    case "guard":
+      return COMBO_KIND_GUARD;
+    case "item":
+      return COMBO_KIND_ITEM;
+    case "armor_skill":
+    case "archetype_skill":
+    case "struggle":
+      return COMBO_KIND_SPECIAL;
+    default:
+      return 0;
+  }
+}
+function popcountKinds(mask: number): number {
+  let n = 0;
+  for (let m = mask; m; m >>= 1) n += m & 1;
+  return n;
+}
+/** Сколько разных типов действий уже сделано в этом ходу (включая текущее, если оно зафиксировано). */
+function comboKindsNow(b: BattleState): number {
+  return popcountKinds(skc(b, "comboMask"));
+}
+/** Фиксирует тип текущего действия в ходу. Новый тип после первого даёт Перестановку (N1). */
+function comboCommit(b: BattleState, a: PlayerAction) {
+  const kind = comboKindOf(a);
+  if (!kind) return;
+  const mask = skc(b, "comboMask");
+  const isNew = !(mask & kind);
+  const tech = a.type === "weapon_skill" ? techniqueById(b, a.id) : null;
+  const extra = tech ? COMBO_TECH_KINDS[tech.effect ?? ""] ?? 0 : 0;
+  if (isNew && popcountKinds(mask) >= 1 && skOn(b, "fighter_n1")) {
+    const gain = Math.min(b.p.staminaMax - b.p.stamina, skv(b, "fighter_n1", "stamina"));
+    if (gain > 0) {
+      b.p.stamina += gain;
+      push(b, `Перестановка: +${gain} выносливости за новое действие.`, "p");
+    }
+  }
+  sks(b, "comboMask", mask | kind | extra);
+  sks(b, "comboLast", kind);
+}
+/** Расходники Базы бойца считаются от СИЛ: ЛОВ и ИНТ в формулах заменяются СИЛ. */
+function scaleStatsNow(b: BattleState): Record<StatKey, number> {
+  if (!skOn(b, "fighter_base")) return b.p.stats;
+  return { ...b.p.stats, agi: b.p.stats.str, int: b.p.stats.str };
+}
+/** Максимум выносливости героя: Выносливость (P2) +%, База бойца +15%. */
+function comboStaminaMax(pl: Player): number {
+  let v = staminaMax(pl.stats);
+  if ((pl.skillRanks?.fighter_p2 ?? 0) > 0) v = Math.round(v * (1 + skillNum(pl.skillRanks, "fighter_p2", "pct") / 100));
+  if ((pl.skillRanks?.fighter_base ?? 0) > 0) v = Math.round(v * 1.15);
+  return v;
 }
 
 /** Бонус сопротивления магии: Лесная кожа (P5), Сопротивление боли (P6, по негативам, до 3), Лесной покров (+20%). */
@@ -2256,6 +2422,7 @@ function magicResistBonusNow(b: BattleState): number {
   let pct = 0;
   if (skOn(b, "giant_p6")) pct += Math.min(3, heroNegativeCount(b)) * skv(b, "giant_p6", "pct");
   if (skOn(b, "nature_p5")) pct += skv(b, "nature_p5", "pct");
+  if (skOn(b, "light_p6")) pct += skv(b, "light_p6", "pct");
   if ((b.p.statuses.coverRounds ?? 0) > 0) pct += 20;
   return pct / 100;
 }
@@ -3020,10 +3187,11 @@ function calcWeaponRoll(
   if (hasPassive(b, "arch_barbarian_10") && enemyMissing >= 0.5) damageMult += 0.35;
   if (hasGearPassive(b, "barbarian_rage") && b.p.hp < b.p.maxHp * 0.5) damageMult += passivePower(b, "barbarian_rage", "damage") / 100;
   if (b.p.gearHands === 2) damageMult += effectPower(b, "two_hand_damage") / 100;
+  /* Универсальный боец: Комбо (P1) — +% за каждый разный тип действия за ход сверх первого; Разнообразие (P4) — при трёх и более. */
+  const comboKinds = comboKindsNow(b);
+  if (comboKinds > 1 && skOn(b, "fighter_p1")) damageMult += ((comboKinds - 1) * skv(b, "fighter_p1", "pct")) / 100;
+  if (comboKinds >= 3 && skOn(b, "fighter_p4")) damageMult += skv(b, "fighter_p4", "pct") / 100;
   /* Навыки архетипа (дерево): Тяжесть, Живучесть, Тёмный отпечаток и первые удары хода и раунда. */
-  if (skOn(b, "answer_passive") && !(opts.tech === "bulwark_answer" && skOn(b, "answer_tech"))) {
-    damageMult += (Math.floor(playerArmorNow(b) / 10) * skv(b, "answer_passive", "pct")) / 100;
-  }
   if (opts.skill && skOn(b, "vitality_passive") && b.p.hp < b.p.maxHp * 0.5) damageMult += skv(b, "vitality_passive", "pct") / 100;
   /* Берсерк: Бешенство (P2) — приёмы сильнее при ОЗ ниже 50%; Озлобление (P1) — обычная атака +% за стак. */
   if (opts.skill && skOn(b, "berserk_p2") && b.p.hp < b.p.maxHp * 0.5) damageMult += skv(b, "berserk_p2", "pct") / 100;
@@ -3710,7 +3878,7 @@ export const GUARD_ARMOR_FLAT = 10;
 
 /** Броня героя в бою сейчас: надетая, временная, тоник и раскол; в защите — +10. */
 export function playerArmorNow(b: BattleState): number {
-  const base = Math.max(0, b.p.armor + b.p.statuses.tempArmor + (b.p.statuses.ironTonic > 0 ? 4 : 0) - b.p.statuses.sundered - (b.p.statuses.rot ?? 0) + skc(b, "upright"));
+  const base = Math.max(0, b.p.armor + b.p.statuses.tempArmor + (b.p.statuses.ironTonic > 0 ? 4 : 0) - b.p.statuses.sundered - (b.p.statuses.rot ?? 0) + skc(b, "wallGrow"));
   const withPrep = base + ((b.p.statuses.prepRounds ?? 0) > 0 ? 25 : 0);
   const walled = (b.p.statuses.wallRounds ?? 0) > 0 ? Math.round(withPrep * 1.25) : withPrep;
   return b.p.guard ? walled + GUARD_ARMOR_FLAT : walled;
@@ -3968,13 +4136,6 @@ export function incoming(
   let d = damageAfterPlayerDefense(b, raw, kind, strike, ignoreDefense);
   /* Маг. барьер первым принимает удар, до стены щитов. Чистый урон барьер не останавливает. */
   if (!pure) d = absorbBarrier(b, d);
-  /* Стена щитов: щит из брони Упора поглощает урон первым, пока не кончится. */
-  if (!pure && skc(b, "wallShield") > 0 && d > 0) {
-    const absorbed = Math.min(skc(b, "wallShield"), d);
-    sks(b, "wallShield", skc(b, "wallShield") - absorbed);
-    d -= absorbed;
-    push(b, `Щит поглощает ${absorbed} урона.`, "p");
-  }
   b.p.hp -= d;
   flash(b, "p", "hit", d, kind);
   push(b, `${src} — тебе ${d} урона.`, "e");
@@ -3983,12 +4144,6 @@ export function incoming(
     const gain = skOn(b, "berserk_t3") && b.p.guard ? 2 : 1;
     const furyBefore = skc(b, "fury");
     sks(b, "fury", Math.min(skv(b, "berserk_p1", "max"), furyBefore + gain));
-  }
-  if (kind === "phys" && skOn(b, "verdict_passive")) skAdd(b, "spikes", skv(b, "verdict_passive", "max"));
-  /* Ответ на осаду (Стена): удар врага по твоей защите может оглушить его. */
-  if (b.p.guard && skOn(b, "wall_fx") && b.enemy.hp > 0 && b.p.hp > 0 && Math.random() < skv(b, "wall_fx", "chance") / 100) {
-    b.enemy.statuses.stunAp = Math.min(4, b.enemy.statuses.stunAp + 1);
-    push(b, `${b.enemy.def.name} оглушён ответом на осаду и потеряет ход.`, "p");
   }
   /* Угольный бес: каждое попадание поджигает героя на раунд. */
   if (b.enemy.def.id === "imp" && b.p.hp > 0) {
@@ -4366,15 +4521,37 @@ function beginTurn(b: BattleState) {
   if (!side) return;
   /* Защита героя держится до начала его следующего хода; внутри хода её не сбрасывают другие действия. */
   if (side === "p") {
-    /* Навыки: что было в прошлом ходу героя; броня Упора держится только на защите подряд. */
+    /* Навыки: что было в прошлом ходу героя. */
     sks(b, "prevAttack", skc(b, "turnAttacked"));
     sks(b, "turnAttacked", 0);
     sks(b, "turnStrikes", 0);
-    /* Упор: каждый ход в защите подряд +armor брони (до max). Без защиты в прошлом ходу сбрасывается. */
-    if (b.p.guard && skOn(b, "wall_passive")) {
-      sks(b, "upright", Math.min(skv(b, "wall_passive", "max"), skc(b, "upright") + skv(b, "wall_passive", "armor")));
-    } else if (!b.p.guard) {
-      sks(b, "upright", 0);
+    /* Комбо: новый ход — новая маска типов действий. */
+    sks(b, "comboMask", 0);
+    sks(b, "comboLast", 0);
+    /* Ритм (Универсальный боец, P6): выносливость в начале хода. */
+    if (skOn(b, "fighter_p6")) {
+      const gain = Math.min(b.p.staminaMax - b.p.stamina, skv(b, "fighter_p6", "stamina"));
+      if (gain > 0) {
+        b.p.stamina += gain;
+        push(b, `Ритм: +${gain} выносливости.`, "p");
+      }
+    }
+    /* Копящаяся броня (Стена, P1): +armor за каждый раунд боя, один раз за раунд. */
+    if (skOn(b, "wall_p1") && skc(b, "wallRound") !== b.round) {
+      sks(b, "wallRound", b.round);
+      sks(b, "wallGrow", skc(b, "wallGrow") + skv(b, "wall_p1", "armor"));
+      push(b, `Копящаяся броня: +${skv(b, "wall_p1", "armor")} брони (всего ${Math.round(playerArmorNow(b))}).`, "p");
+    }
+    /* Очищение светом (Священный свет, P3): снимает один негативный эффект и лечит в начале хода. */
+    if (skOn(b, "light_p3")) {
+      const cleansed = clearHeroNegativesUpTo(b, 1);
+      const lightHeal = healPlayer(b, Math.max(1, Math.round((b.p.maxHp * skv(b, "light_p3", "pct")) / 100)));
+      push(b, `Очищение светом: снято негативов ${cleansed}, +${lightHeal} здоровья.`, "p");
+    }
+    /* Регенерация из брони (Стена, N1): лечение от текущей брони в начале хода. */
+    if (skOn(b, "wall_n1")) {
+      const wallHeal = healPlayer(b, Math.max(1, Math.round((playerArmorNow(b) * skv(b, "wall_n1", "pct")) / 100)));
+      if (wallHeal > 0) push(b, `Регенерация из брони: +${wallHeal} здоровья.`, "p");
     }
     b.p.guard = false;
     /* Каменная стойка (Великан, T3): защита держится ещё один ход героя. */
@@ -4594,6 +4771,7 @@ function advance(b: BattleState) {
       push(b, `Эффект противника затягивает раны (+${heal} ОЗ).`, "e");
     }
 
+    shineRoundTick(b);
     /* Ярость дракона: лечится в конце своего хода и держится три раунда. */
     if (b.enemy.fury > 0 && b.enemy.hp > 0) {
       const heal = healEnemy(b, Math.round(b.enemy.maxHp * 0.1));
@@ -4952,10 +5130,21 @@ function runArchetypeSpecial(b: BattleState, arch: ArchetypeId) {
   } else if (arch === "bulwark") {
     b.p.guard = true;
     const armorNow = Math.max(1, Math.round(playerArmorNow(b)));
-    const heal = healPlayer(b, armorNow);
+    /* Стена, P7: лечение вдвое больше от брони и шипы врагу (20% брони). */
+    const wallSpec = skOn(b, "wall_p7");
+    const heal = healPlayer(b, wallSpec ? armorNow * 2 : armorNow);
+    /* Комбо-спец (Универсальный боец, P7): снимает по одному негативу за каждый разный тип действия сверх первого. */
+    if (skOn(b, "fighter_p7")) {
+      const cleanse = Math.max(0, comboKindsNow(b) - 1);
+      const cleansed = cleanse > 0 ? clearHeroNegativesUpTo(b, cleanse) : 0;
+      if (cleansed > 0) push(b, `Комбо-спец: снято негативов ${cleansed}.`, "p");
+    }
     if (heal > 0) flash(b, "p", "heal", heal);
     b.p.statuses.bulwarkStrike = armorNow;
     push(b, `Стойка-щит: +${heal} здоровья; следующая атака получит +${armorNow} урона от брони.`, "p");
+    if (wallSpec && b.enemy.hp > 0) hitEnemy(b, Math.max(1, Math.round(armorNow * 0.2)), "phys", ` [${sp.name}: шипы]`);
+    /* Стойка света (Священный свет, P7): половина брони светом врагу. */
+    if (skOn(b, "light_p7") && b.enemy.hp > 0) lightStrike(b, Math.max(1, Math.round(armorNow * 0.5)), ` [${sp.name}: свет]`, false);
   } else if (arch === "assassin") {
     const { d } = calcWeaponRoll(b, 1, 0, { forceCrit: true });
     const dealt = hitEnemy(b, d, "phys", ` [${sp.name}, КРИТ!]`);
@@ -5038,7 +5227,7 @@ function castCreatedScroll(b: BattleState, name: string, opts: { mult?: number; 
   }
 }
 function resolveCreatedScroll(b: BattleState, def: ItemDef, opts: { mult?: number; power?: number } = {}) {
-  const power = consumablePower(def, b.p.stats) + (opts.power ?? 0);
+  const power = consumablePower(def, scaleStatsNow(b)) + (opts.power ?? 0);
   const mult = consumableDamageMult(b, def) * (opts.mult ?? 1);
   if (def.use?.type === "heal") {
     const amt = healPlayer(b, Math.round(power * mult));
@@ -5058,19 +5247,20 @@ function resolveCreatedScroll(b: BattleState, def: ItemDef, opts: { mult?: numbe
 }
 function consumableDamageMult(b: BattleState, def: { kind: string; use?: { type: string } }) {
   const isScroll = def.kind === "scroll";
+  const cs = scaleStatsNow(b);
   const spellPowerMult = (hasPassive(b, "resonance") ? 1.4 : 1) * (1 + legPower(b, "archmage_blood", "spellDamage") / 100);
   let m = isScroll ? spellPowerMult : 1;
   if (isScroll) {
-    m *= 1 + ((b.p.stats.int * effectPower(b, "wisdom")) / 100) * weakMult(b) + effectPower(b, "scroll_damage") / 100;
+    m *= 1 + ((cs.int * effectPower(b, "wisdom")) / 100) * weakMult(b) + effectPower(b, "scroll_damage") / 100;
   } else if (def.use?.type !== "heal" && def.use?.type !== "cleanse") {
-    m *= 1 + ((b.p.stats.agi * effectPower(b, "precision")) / 100) * weakMult(b) + effectPower(b, "consumable_damage") / 100;
+    m *= 1 + ((cs.agi * effectPower(b, "precision")) / 100) * weakMult(b) + effectPower(b, "consumable_damage") / 100;
   }
   const debuffs = enemyDebuffCount(b);
   m *= 1 + (effectPower(b, "debuff_damage") / 100) * Math.min(4, debuffs);
   return m;
 }
 function consumablePowerWithGear(b: BattleState, def: ItemDef) {
-  return consumablePower(def, b.p.stats);
+  return consumablePower(def, scaleStatsNow(b));
 }
 
 /** Приём брони: урон и лечение от характеристики приёма, эффекты — из его данных. */
@@ -5160,6 +5350,20 @@ export function techniqueStaminaCost(b: BattleState, ws: WeaponSkillDef | null =
 
 /** Выносливость, которую тратит действие. Спец-приём архетипа, побег и конец хода — бесплатны. */
 export function actionStaminaCost(b: BattleState, a: PlayerAction): number {
+  return comboStaminaDiscount(b, a, actionStaminaCostBase(b, a));
+}
+/** Быстрая смена (P3): первое новое действие в ходу дешевле. Подхват (N2): приём после другого типа дешевле. */
+function comboStaminaDiscount(b: BattleState, a: PlayerAction, cost: number): number {
+  const kind = comboKindOf(a);
+  if (cost <= 0 || !kind) return cost;
+  const mask = skc(b, "comboMask");
+  let pct = 0;
+  if (skOn(b, "fighter_p3") && !(mask & kind) && popcountKinds(mask) === 1) pct += skv(b, "fighter_p3", "pct");
+  const last = skc(b, "comboLast");
+  if (skOn(b, "fighter_n2") && kind === COMBO_KIND_TECH && last !== 0 && last !== COMBO_KIND_TECH) pct += skv(b, "fighter_n2", "pct");
+  return pct > 0 ? Math.max(1, Math.round((cost * (100 - pct)) / 100)) : cost;
+}
+function actionStaminaCostBase(b: BattleState, a: PlayerAction): number {
   switch (a.type) {
     case "attack":
       return attackStaminaCost(b);
@@ -5264,6 +5468,8 @@ function actInternal(b0: BattleState, a: PlayerAction, takeTurn: boolean): Battl
     const block = riskyAttackBlock(b);
     if (block) return err(block);
   }
+  /* Комбо: тип действия фиксируется после всех проверок, до розыгрыша урона. */
+  if (takeTurn) comboCommit(b, a);
 
   switch (a.type) {
     case "attack": {
@@ -5295,15 +5501,19 @@ function actInternal(b0: BattleState, a: PlayerAction, takeTurn: boolean): Battl
         /* Бастион: после стойки следующая обычная атака получает броню стойки как прямой урон (один раз). */
         const strikeBonus = b.p.statuses.bulwarkStrike;
         b.p.statuses.bulwarkStrike = 0;
-        const dealt = hitEnemy(
+        /* Освящённый удар (Священный свет, P1): часть удара идёт светом; свет — ослепление и лечение. */
+        const lightPart = lightSplitNow(b, d + strikeBonus);
+        const physDealt = hitEnemy(
           b,
-          d + strikeBonus,
+          d + strikeBonus - lightPart,
           archBasicKind(b),
           label + (crit ? " Критический удар!" : "") + (strikeBonus > 0 ? ` [Стойка: +${strikeBonus}]` : ""),
           true,
           undefined,
           acc,
         );
+        const lightDealt = physDealt > 0 && lightPart > 0 && b.enemy.hp > 0 ? lightStrike(b, lightPart, label + " [Свет]", true) : 0;
+        const dealt = physDealt + lightDealt;
         applyVamp(b, dealt, 0, "weapon");
         if (dealt > 0) oilOnHit(b, dealt);
         b.p.firstAttackDone = true;
@@ -5331,8 +5541,6 @@ function actInternal(b0: BattleState, a: PlayerAction, takeTurn: boolean): Battl
           push(b, `${b.enemy.def.name} оглушён и потеряет 1 ход в следующем раунде!`, "p");
         }
       }
-      /* Атака сбрасывает броню Упора (после ударов, чтобы броня шла в урон). */
-      sks(b, "upright", 0);
       /* Атака отмечается для пассивов: Разгон (прошлый ход) и Выжидание (прошлый раунд). */
       sks(b, "turnAttacked", 1);
       sks(b, "lastAttack", b.round);
@@ -5342,6 +5550,7 @@ function actInternal(b0: BattleState, a: PlayerAction, takeTurn: boolean): Battl
       b.armorIgnore = 0;
       bloodAttackRiders(b);
       berserkAttackRiders(b);
+      wallAttackRiders(b);
       giantAttackRiders(b);
       natureAttackRiders(b);
       break;
@@ -5383,8 +5592,7 @@ function actInternal(b0: BattleState, a: PlayerAction, takeTurn: boolean): Battl
       const funnelBonus = ws.effect === "funnel" ? b.p.stats.str * Math.min(TECHNIQUE_STAT_CAP, b.p.stats.str) : 0;
       const bonus = techniqueBonusNow(b, ws) + cleared * 25 + funnelBonus;
       const eff = ws.effect;
-      /* Броня Упора до приёма: Стена щитов тратит её, остальные приёмы сбрасывают после ударов. */
-      const uprightBefore = skc(b, "upright");      /* Навыки архетипа: первое действие хода и стаки, которые приём тратит, считаем до ударов. */
+      /* Навыки архетипа: первое действие хода и стаки, которые приём тратит, считаем до ударов. */
       const opening = skc(b, "turnStrikes") === 0;
       sks(b, "turnStrikes", skc(b, "turnStrikes") + 1);
       /* Кровавый вихрь (T4): Озлобление сразу до максимума; Яростный размах (T1) тратит стаки. */
@@ -5398,7 +5606,7 @@ function actInternal(b0: BattleState, a: PlayerAction, takeTurn: boolean): Battl
       const markMult = 1 + markStacks * 0.04;
       if (b.p.statuses.sealItems > 0 && techniqueHitKind({ magic: ws.magic, effect: eff }) === "magic") return err("Немота запрещает магические приёмы в этот ход.");
       const trueDamage = eff === "pierce" || eff === "chill" || eff === "leech" || eff === "skill_leech";
-      const hits = eff === "double_attack" ? scaleIntegerByLevel(2, ws.level ?? 1) : eff === "double_cut" || eff === "berserk_vortex" || eff === "elemental_pair" ? 2 : NO_ATTACK_EFFECTS.has(eff ?? "") ? 0 : 1;
+      const hits = COMBO_TECH_HITS[eff ?? ""] ?? (eff === "double_attack" ? scaleIntegerByLevel(2, ws.level ?? 1) : eff === "double_cut" || eff === "berserk_vortex" || eff === "elemental_pair" ? 2 : NO_ATTACK_EFFECTS.has(eff ?? "") ? 0 : 1);
       /* Кровавый путь: Клятва крови даёт атаке +25% на 3 хода (включая этот приём); Призыв пакта — +2 концентрации (−1 за приём компенсирует adjustConcentration). */
       if (eff === "blood_oath") {
         b.p.statuses.bloodOathTurns = 3;
@@ -5449,7 +5657,7 @@ function actInternal(b0: BattleState, a: PlayerAction, takeTurn: boolean): Battl
       const firstStrike = !b.p.firstAttackDone && hasPassive(b, "arch_assassin_10");
       for (let i = 0; i < hits; i++) {
         //.Multi-hit: каждый удар — отдельная обычная атака без бонуса приёма.
-        const isMulti = eff === "double_attack" || eff === "berserk_vortex";
+        const isMulti = eff === "double_attack" || eff === "berserk_vortex" || COMBO_TECH_HITS[eff ?? ""] !== undefined;
         /* Удар открытия после промаха врага критует; Метка смерти гарантирует крит до своего предела. */
         const quietCrit = eff === "first_strike" && skOn(b, "quiet_tech") && skc(b, "quietMissed") > 0 && b.round <= quietWindow(b);
         const markCrit = eff === "guaranteed_crit" && b.round <= markLimit(b);
@@ -5479,6 +5687,9 @@ function actInternal(b0: BattleState, a: PlayerAction, takeTurn: boolean): Battl
           dealt = hitEnemy(b, d - magicPart, "phys", tag, true);
           b.p.statuses.ignoreArmorNow = 0;
           if (magicPart > 0 && b.enemy.hp > 0) dealt += hitEnemy(b, magicPart, "magic", tag + " [магическая часть]", true);
+        } else if (LIGHT_TECH_EFFECTS.has(eff ?? "")) {
+          /* Световой приём: урон оружия светом (P2 — в множителе приёма). */
+          dealt = lightStrike(b, d, tag, false);
         } else if (elementList.length > 0) {
           /* Стихийный удар: стихия этого удара; Вихрь ярости и Стихийный приём — множитель. */
           const element = elementList[i % elementList.length];
@@ -5526,12 +5737,11 @@ function actInternal(b0: BattleState, a: PlayerAction, takeTurn: boolean): Battl
       if (chargeBefore > 0) sks(b, "charge", 0);
       if (ELEMENTAL_EFFECTS.has(eff ?? "")) gainNatureCharge(b);
       if (eff === "guaranteed_crit" && skOn(b, "mark_tech")) sks(b, "mark", 0);
-      if (ws.id === "bulwark_verdict" && skOn(b, "verdict_tech")) sks(b, "spikes", Math.min(skOn(b, "verdict_up") ? skv(b, "verdict_up", "keep") : 0, skc(b, "spikes")));
       if (eff === "first_strike") sks(b, "quietMissed", 0);
       if (firstStrike) firstStrikeStun(b);
 
       /* Ответ бастиона включает Защиту (как у Стены). */
-      if (ws.id === "bulwark_answer") b.p.guard = true;
+      if (ws.id === "bulwark_answer" || eff === "combo_double") b.p.guard = true;
       dealtTotal += techniqueDirectEffect(b, ws, executeNow);
       /* Эффекты узлов «Новый эффект» у приёмов: слабое место, сломанная броня, кровотечение, оглушение захвата. */
       if (eff === "first_strike" && skOn(b, "quiet_fx") && b.enemy.hp > 0) {
@@ -5539,8 +5749,6 @@ function actInternal(b0: BattleState, a: PlayerAction, takeTurn: boolean): Battl
         b.enemy.statuses.vulnPct = skv(b, "quiet_fx", "pct");
         push(b, `Слабое место: ${b.enemy.def.name} получает +${b.enemy.statuses.vulnPct}% урона на 2 раунда.`, "p");
       }
-      if (ws.id === "bulwark_answer" && skOn(b, "answer_fx") && b.enemy.hp > 0) applyEnemyBreak(b, skv(b, "answer_fx", "armor"), 0, 2, "Сломанный ответ");
-      if (ws.id === "bulwark_verdict" && skOn(b, "verdict_fx") && b.enemy.hp > 0) applyEnemyBreak(b, skv(b, "verdict_fx", "armor"), 0, 2, "Сломанная броня");
       /* Раздробление (Великан N2): приём сбивает броню врага. Сбивающий удар (Природа N2): снимает один положительный эффект врага. */
       if (hits > 0 && skOn(b, "giant_n2") && b.enemy.hp > 0) applyEnemyBreak(b, 0, 0.25, skv(b, "giant_n2", "rounds"), "Раздробление");
       if (hits > 0 && skOn(b, "nature_n2") && b.enemy.hp > 0 && Math.random() < skv(b, "nature_n2", "chance") / 100) applyDepletion(b, 0);
@@ -5568,15 +5776,27 @@ function actInternal(b0: BattleState, a: PlayerAction, takeTurn: boolean): Battl
         push(b, "Ответная стойка: ты в Защите до следующего хода.", "p");
       } else if (eff === "guard_wall") {
         b.p.guard = true;
-        const wallArmor = techValue(ws, 4) + (skOn(b, "wall_up") ? skv(b, "wall_up", "armor") : 0);
+        const wallArmor = techValue(ws, 4);
         b.p.statuses.tempArmor += wallArmor;
-        /* Стена щитов (дерево): броня Упора уходит в щит, который поглощает урон первым. */
-        if (skOn(b, "wall_tech")) {
-          const shield = Math.round(uprightBefore * skv(b, "wall_tech", "ratio"));
-          sks(b, "wallShield", skc(b, "wallShield") + shield);
-          push(b, `Щит из брони Упора: поглотит ${shield} урона.`, "p");
-        }
         push(b, `Стена щитов: Защита и +${wallArmor} брони до конца боя.`, "p");
+      } else if (eff === "sunlight_enemy" || eff === "sacred_judgment") {
+        /* Сияние на враге (T2, T4); Священный суд (T4) — ещё и на герое. */
+        applyShine(b, true);
+        if (eff === "sacred_judgment") applyShine(b, false);
+      } else if (eff === "wall_shed") {
+        /* Снятие груза (Стена, P3): защита; тратит долю накопленной брони и снимает негативы героя. */
+        b.p.guard = true;
+        const grown = skc(b, "wallGrow");
+        const spent = Math.min(grown, Math.floor((grown * skv(b, "wall_p3", "pct")) / 100));
+        sks(b, "wallGrow", grown - spent);
+        const lifted = clearHeroNegativesUpTo(b, skv(b, "wall_p3", "neg"));
+        push(b, `Снятие груза: защита; −${spent} накопленной брони, снято негативов: ${lifted}.`, "p");
+      } else if (eff === "wall_unbreak") {
+        /* Неприступная стена (Стена, T4): защита и барьер, равный броне, пока он не поглотит урон. */
+        b.p.guard = true;
+        const barrierAdd = playerArmorNow(b);
+        b.p.barrier = (b.p.barrier ?? 0) + barrierAdd;
+        push(b, `Неприступная стена: защита и барьер ${barrierAdd}.`, "p");
       } else if (eff === "giant_strike" || eff === "giant_weight") {
         /* Удар великана и Гнёт: рана на себя и сломанная броня врага на 2 раунда. */
         selfWound(b, 2);
@@ -5705,7 +5925,6 @@ function actInternal(b0: BattleState, a: PlayerAction, takeTurn: boolean): Battl
         if (eff === "skill_leech" && ws.id === "soul_reprise") cd = Math.max(1, cd - techValue(ws, skOn(b, "vitality_up") ? skv(b, "vitality_up", "cd") : 2));
         setTechCd(b, ws.id, cd);
       }
-      sks(b, "upright", 0);
       sks(b, "turnAttacked", 1);
       sks(b, "lastAttack", b.round);
       break;
@@ -6290,6 +6509,7 @@ function playerThorns(b: BattleState): number {
     rarePower(b, "thorns", "damage") +
     effectPower(b, "thorns") +
     passivePower(b, "bulwark_wall", "thorns") +
+    (skOn(b, "wall_p2") ? Math.round((playerArmorNow(b) * skv(b, "wall_p2", "pct")) / 100) : 0) +
     (hasPassive(b, "arch_bulwark_10") ? 6 + Math.floor(playerArmorNow(b) / 5) : 0)
   );
 }

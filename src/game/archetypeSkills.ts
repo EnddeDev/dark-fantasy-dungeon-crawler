@@ -112,32 +112,6 @@ function buildBranch(init: BranchInit): SkillBranchDef {
 }
 
 const BRANCH_INITS: BranchInit[] = [
-  // ── Бастион: булава бастиона ──
-  {
-    id: "wall", archetype: "bulwark", name: "Стена",
-    desc: "Броня копится в защите и становится щитом.",
-    passive: { name: "Упор", desc: "Каждый ход в защите подряд +{armor} брони (максимум +{max}). Атака сбрасывает.", values: { armor: [2, 3, 4], max: [6, 9, 12] } },
-    tech: { name: "Стена щитов", technique: "bulwark_wall", desc: "Защита на 2 хода и +4 брони до конца боя. Тратит броню Упора: щит ×{ratio} от неё, он поглощает урон первым.", values: { ratio: [0.5, 0.75, 1] } },
-    up: { name: "Прочная стена", desc: "Броня до конца боя сверх +4: +{armor}.", values: { armor: [1, 2, 3] } },
-    fx: { name: "Ответ на осаду", desc: "Удар врага по твоей защите оглушает его с шансом {chance}%.", values: { chance: [10, 20, 30] } },
-  },
-  {
-    id: "answer", archetype: "bulwark", name: "Ответ",
-    desc: "Тяжесть брони в ударах и ответ, который ломает броню врага.",
-    passive: { name: "Тяжесть", desc: "За каждые 10 брони +{pct}% урона твоих ударов.", values: { pct: [2, 3, 4] } },
-    tech: { name: "Ответ бастиона", technique: "bulwark_answer", desc: "Броня переводится в урон с 50%. Бонус Тяжести добавляется к этой доле на этом ударе. Включает Защиту." },
-    up: { name: "Доля брони", desc: "Доля брони в уроне {share}% (вместо 50%).", values: { share: [60, 70, 80] } },
-    fx: { name: "Сломанный ответ", desc: "Враг получает −{armor} брони на 2 раунда.", values: { armor: [1, 2, 3] } },
-  },
-  {
-    id: "verdict", archetype: "bulwark", name: "Приговор",
-    desc: "Шипы на броне копятся от ударов врага и тратятся на приговор.",
-    passive: { name: "Шипы", desc: "Каждый физический удар врага даёт стак шипов. Максимум стаков: {max}. Стаки держатся до конца боя.", values: { max: [3, 4, 5] } },
-    tech: { name: "Приговор лат", technique: "bulwark_verdict", desc: "Урон оружия + 2,2×СИЛ и +75% брони к урону. Тратит все шипы: +5% к броне-урону за стак." },
-    up: { name: "Остаток шипов", desc: "Приговор оставляет стаков: {keep}.", values: { keep: [1, 2, 3] } },
-    fx: { name: "Сломанная броня", desc: "Удар накладывает «Сломанную броню»: −{armor} брони врагу на 2 раунда.", values: { armor: [2, 3, 4] } },
-  },
-
   // ── Ассасин: стилет ──
   {
     id: "mark", archetype: "assassin", name: "Чутьё",
@@ -402,7 +376,135 @@ const NATURE_BRANCH: SkillBranchDef = {
   nodes: NATURE_NODES,
 };
 
-export const SKILL_BRANCHES: SkillBranchDef[] = [...BRANCH_INITS.map(buildBranch), BLOOD_BRANCH, BERSERK_BRANCH, GIANT_BRANCH, NATURE_BRANCH];
+/**
+ * Стена (бастион): броня копится за раунды боя, тратится на защиту и возвращается шипами.
+ * Три под-ветки сходятся в «Неприступной стене» (T4), спец — P7 «Стойка-щит».
+ * Ранги: вход ветки — макс. 3, глубже — 2, сходимость и P7 — 1; приёмы — 1, «Снятие груза» — 2.
+ */
+const WALL_NODES: SkillNodeDef[] = [
+  { id: "wall_p1", branch: "wall", archetype: "bulwark", kind: "passive", maxRank: 3, requires: null, name: "Копящаяся броня",
+    desc: "Каждый раунд боя +{armor} брони до конца боя. Предела нет.", values: { armor: [1, 2, 3] } },
+  { id: "wall_p2", branch: "wall", archetype: "bulwark", kind: "passive", maxRank: 3, requires: null, name: "Шипы стены",
+    desc: "Каждый физический удар врага по тебе отзывается врагу уроном: {pct}% твоей брони.", values: { pct: [10, 15, 20] } },
+  { id: "wall_p5", branch: "wall", archetype: "bulwark", kind: "passive", maxRank: 3, requires: null, name: "Тяжёлая опора",
+    desc: "За каждый тяжёлый предмет на герое +{armor} брони.", values: { armor: [2, 3, 4] } },
+  { id: "wall_n1", branch: "wall", archetype: "bulwark", kind: "passive", maxRank: 2, requires: "wall_p1", name: "Регенерация из брони",
+    desc: "В начале хода лечит {pct}% брони.", values: { pct: [10, 17, 17] } },
+  { id: "wall_p3", branch: "wall", archetype: "bulwark", kind: "technique", maxRank: 2, requires: "wall_p1", name: "Снятие груза",
+    desc: "Защита. Тратит {pct}% накопленной брони и снимает до {neg} негативных эффектов.", technique: "wall_shed", values: { pct: [40, 60, 60], neg: [1, 2, 2] } },
+  { id: "wall_n2", branch: "wall", archetype: "bulwark", kind: "passive", maxRank: 2, requires: "wall_p2", name: "Сломанный щит",
+    desc: "Обычная атака накладывает на врага «Сломанную броню»: −{armor} брони на {rounds} раунд(а).", values: { armor: [2, 3, 3], rounds: [1, 2, 2] } },
+  { id: "wall_p4", branch: "wall", archetype: "bulwark", kind: "passive", maxRank: 2, requires: "wall_p2", name: "Наступление стены",
+    desc: "Доля брони в уроне «Наступления» +{pct}%.", values: { pct: [15, 25, 25] } },
+  { id: "wall_p6", branch: "wall", archetype: "bulwark", kind: "passive", maxRank: 2, requires: "wall_p5", name: "Непоколебимость",
+    desc: "Стойкость +{pct}%, пока броня не ниже 20.", values: { pct: [5, 8, 8] } },
+  { id: "wall_t1", branch: "wall", archetype: "bulwark", kind: "technique", maxRank: 1, requires: "wall_p3", name: "Стена щитов",
+    desc: "Урон оружия и Защита на 2 хода; +4 брони до конца боя.", technique: "bulwark_wall", values: {} },
+  { id: "wall_t2", branch: "wall", archetype: "bulwark", kind: "technique", maxRank: 1, requires: "wall_p4", name: "Наступление",
+    desc: "Атака; к урону добавляется доля брони (см. «Наступление стены»).", technique: "advance", values: {} },
+  { id: "wall_t3", branch: "wall", archetype: "bulwark", kind: "technique", maxRank: 1, requires: "wall_p6", name: "Ответ бастиона",
+    desc: "Броня переводится в урон с 50%. Включает Защиту.", technique: "bulwark_answer", values: {} },
+  { id: "wall_t4", branch: "wall", archetype: "bulwark", kind: "technique", maxRank: 1, requires: null, requiresAll: ["wall_t1", "wall_t2", "wall_t3"], name: "Неприступная стена",
+    desc: "Урон оружия и Защита; барьер, равный броне, пока он не поглотит урон.", technique: "wall_unbreak", values: {} },
+  { id: "wall_p7", branch: "wall", archetype: "bulwark", kind: "passive", maxRank: 1, requires: "wall_t4", name: "Стойка-щит",
+    desc: "«Стойка-щит» восстанавливает вдвое больше ОЗ от брони и наносит врагу шипы: 20% брони.", values: {} },
+];
+
+const WALL_BRANCH: SkillBranchDef = {
+  id: "wall",
+  archetype: "bulwark",
+  name: "Стена",
+  desc: "Броня растёт за каждый раунд боя, тратится на защиту и возвращается шипами. Три под-ветки сходятся в «Неприступной стене».",
+  nodes: WALL_NODES,
+};
+
+/**
+ * Священный свет (бастион): наступление и урон светом. «Сияние» бьёт врага светом и лечит героя тем же числом.
+ * Раскладка как у «Стены»: три под-ветки сходятся в «Священном суде» (T4), спец — P7 «Стойка света».
+ * Ранги: вход ветки — макс. 3, глубже — 2, сходимость и P7 — 1; приёмы — 1.
+ */
+const LIGHT_NODES: SkillNodeDef[] = [
+  { id: "light_p1", branch: "light", archetype: "bulwark", kind: "passive", maxRank: 3, requires: null, name: "Освящённый удар",
+    desc: "{pct}% урона обычной атаки наносится светом.", values: { pct: [10, 15, 20] } },
+  { id: "light_p2", branch: "light", archetype: "bulwark", kind: "passive", maxRank: 3, requires: null, name: "Свет на приёмах",
+    desc: "Световой урон приёмов +{pct}%.", values: { pct: [5, 8, 10] } },
+  { id: "light_p5", branch: "light", archetype: "bulwark", kind: "passive", maxRank: 3, requires: null, name: "Сияющая броня",
+    desc: "Лечение от «Сияния» на тебе +{pct}%.", values: { pct: [10, 15, 20] } },
+  { id: "light_n1", branch: "light", archetype: "bulwark", kind: "passive", maxRank: 2, requires: "light_p1", name: "Ослепляющая вспышка",
+    desc: "Световая часть обычной атаки с шансом {chance}% накладывает «Обманку»: ход врага может сорваться.", values: { chance: [15, 25, 25] } },
+  { id: "light_p3", branch: "light", archetype: "bulwark", kind: "passive", maxRank: 2, requires: "light_p1", name: "Очищение светом",
+    desc: "В начале хода снимает один негативный эффект и лечит {pct}% макс. ОЗ.", values: { pct: [3, 3, 3] } },
+  { id: "light_n2", branch: "light", archetype: "bulwark", kind: "passive", maxRank: 2, requires: "light_p2", name: "Свет исцеляет",
+    desc: "Световой удар лечит {pct}% макс. ОЗ.", values: { pct: [2, 3, 3] } },
+  { id: "light_p4", branch: "light", archetype: "bulwark", kind: "passive", maxRank: 2, requires: "light_p2", name: "Наступление светом",
+    desc: "Доля брони в «Наступлении светом» +{pct}%.", values: { pct: [15, 25, 25] } },
+  { id: "light_p6", branch: "light", archetype: "bulwark", kind: "passive", maxRank: 2, requires: "light_p5", name: "Сопротивление мраку",
+    desc: "Сопротивление магии +{pct}%.", values: { pct: [5, 8, 8] } },
+  { id: "light_t1", branch: "light", archetype: "bulwark", kind: "technique", maxRank: 1, requires: "light_p3", name: "Наступление светом",
+    desc: "Атака светом: доля брони (50%) тоже идёт светом.", technique: "light_advance", values: {} },
+  { id: "light_t2", branch: "light", archetype: "bulwark", kind: "technique", maxRank: 1, requires: "light_p4", name: "Сияние",
+    desc: "Урон оружия светом; на врага «Сияние» на 3 раунда: свет каждый раунд, ты лечишься на столько же.", technique: "sunlight_enemy", values: {} },
+  { id: "light_t3", branch: "light", archetype: "bulwark", kind: "technique", maxRank: 1, requires: "light_p6", name: "Исцеление светом",
+    desc: "Без удара. На тебя «Сияние» на 3 раунда: лечение каждый раунд.", technique: "sunlight_self", values: {} },
+  { id: "light_t4", branch: "light", archetype: "bulwark", kind: "technique", maxRank: 1, requires: null, requiresAll: ["light_t1", "light_t2", "light_t3"], name: "Священный суд",
+    desc: "Урон оружия светом; «Сияние» на врага и на тебя на 3 раунда.", technique: "sacred_judgment", values: {} },
+  { id: "light_p7", branch: "light", archetype: "bulwark", kind: "passive", maxRank: 1, requires: "light_t4", name: "Стойка света",
+    desc: "«Стойка-щит» наносит врагу свет на половину брони.", values: {} },
+];
+
+const LIGHT_BRANCH: SkillBranchDef = {
+  id: "light",
+  archetype: "bulwark",
+  name: "Священный свет",
+  desc: "Наступление и урон светом. «Сияние» бьёт врага и лечит тебя. Три под-ветки сходятся в «Священном суде».",
+  nodes: LIGHT_NODES,
+};
+
+/**
+ * Универсальный боец (бастион): комбо действий, выносливость, расходники от СИЛ.
+ * Комбо считает разные типы действий за ход: удар, приём, защита, предмет, особое. Первое действие без бонуса.
+ * Раскладка как у «Стены»; «База бойца» — пассивный узел под спец-узлом P7.
+ */
+const COMBO_NODES: SkillNodeDef[] = [
+  { id: "fighter_p1", branch: "fighter", archetype: "bulwark", kind: "passive", maxRank: 3, requires: null, name: "Комбо",
+    desc: "За каждый разный тип действия за ход сверх первого: +{pct}% урона.", values: { pct: [5, 8, 10] } },
+  { id: "fighter_p2", branch: "fighter", archetype: "bulwark", kind: "passive", maxRank: 3, requires: null, name: "Выносливость",
+    desc: "Максимум выносливости +{pct}%.", values: { pct: [10, 15, 20] } },
+  { id: "fighter_p5", branch: "fighter", archetype: "bulwark", kind: "passive", maxRank: 3, requires: null, name: "Гибкость",
+    desc: "Стойкость +{pct}%.", values: { pct: [3, 5, 7] } },
+  { id: "fighter_p3", branch: "fighter", archetype: "bulwark", kind: "passive", maxRank: 2, requires: "fighter_p1", name: "Быстрая смена",
+    desc: "Первое новое действие в ходу стоит на {pct}% выносливости меньше.", values: { pct: [25, 40, 40] } },
+  { id: "fighter_n1", branch: "fighter", archetype: "bulwark", kind: "passive", maxRank: 2, requires: "fighter_p1", name: "Перестановка",
+    desc: "Каждое новое действие в ходу (не первое) восстанавливает {stamina} выносливости.", values: { stamina: [5, 10, 10] } },
+  { id: "fighter_p4", branch: "fighter", archetype: "bulwark", kind: "passive", maxRank: 2, requires: "fighter_p2", name: "Разнообразие",
+    desc: "При трёх и более разных действиях за ход: +{pct}% урона.", values: { pct: [10, 15, 15] } },
+  { id: "fighter_n2", branch: "fighter", archetype: "bulwark", kind: "passive", maxRank: 2, requires: "fighter_p2", name: "Подхват",
+    desc: "Приём после другого типа действия стоит на {pct}% выносливости меньше.", values: { pct: [15, 25, 25] } },
+  { id: "fighter_p6", branch: "fighter", archetype: "bulwark", kind: "passive", maxRank: 2, requires: "fighter_p5", name: "Ритм",
+    desc: "В начале хода восстанавливается {stamina} выносливости.", values: { stamina: [10, 20, 20] } },
+  { id: "fighter_t1", branch: "fighter", archetype: "bulwark", kind: "technique", maxRank: 1, requires: "fighter_p3", name: "Связка",
+    desc: "Два удара разных видов: каждый удар — отдельный тип действия в комбо.", technique: "combo_link", values: {} },
+  { id: "fighter_t2", branch: "fighter", archetype: "bulwark", kind: "technique", maxRank: 1, requires: "fighter_p4", name: "Двойная связка",
+    desc: "Два удара и Защита: каждое — отдельный тип действия в комбо.", technique: "combo_double", values: {} },
+  { id: "fighter_t3", branch: "fighter", archetype: "bulwark", kind: "technique", maxRank: 1, requires: "fighter_p6", name: "Тройная связка",
+    desc: "Три удара разных видов: удар, приём и особое — отдельные типы в комбо.", technique: "combo_triple", values: {} },
+  { id: "fighter_t4", branch: "fighter", archetype: "bulwark", kind: "technique", maxRank: 1, requires: null, requiresAll: ["fighter_t1", "fighter_t2", "fighter_t3"], name: "Ураган связок",
+    desc: "Четыре удара разных видов: удар, приём, особое и защита — отдельные типы в комбо.", technique: "combo_storm", values: {} },
+  { id: "fighter_p7", branch: "fighter", archetype: "bulwark", kind: "passive", maxRank: 1, requires: "fighter_t4", name: "Комбо-спец",
+    desc: "«Стойка-щит» снимает по одному негативному эффекту за каждый разный тип действия за ход сверх первого.", values: {} },
+  { id: "fighter_base", branch: "fighter", archetype: "bulwark", kind: "passive", maxRank: 1, requires: "fighter_p7", name: "База бойца",
+    desc: "Все расходники масштабируются от СИЛ, не от ЛОВ и ИНТ. Выносливость +15%.", values: {} },
+];
+
+const COMBO_BRANCH: SkillBranchDef = {
+  id: "fighter",
+  archetype: "bulwark",
+  name: "Универсальный боец",
+  desc: "Комбо действий: чем больше разных действий за ход, тем сильнее удар. Больше выносливости, расходники от СИЛ.",
+  nodes: COMBO_NODES,
+};
+
+export const SKILL_BRANCHES: SkillBranchDef[] = [...BRANCH_INITS.map(buildBranch), BLOOD_BRANCH, BERSERK_BRANCH, GIANT_BRANCH, NATURE_BRANCH, WALL_BRANCH, LIGHT_BRANCH, COMBO_BRANCH];
 
 export const SKILL_NODES: SkillNodeDef[] = SKILL_BRANCHES.flatMap((b) => b.nodes);
 

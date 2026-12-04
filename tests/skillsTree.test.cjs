@@ -32,12 +32,12 @@ function render(player) {
   return renderToStaticMarkup(React.createElement(SkillsPanel, { player, onRank: () => {} }));
 }
 
-test("дерево навыков: корень сверху, три ветки, по четыре узла на каждую", () => {
+test("дерево навыков: корень сверху, три ветки, узлы каждой ветки", () => {
   const p = { ...PlayerFactory.createInitial(), archetype: "bulwark", level: 15, skillRanks: {} };
   const html = render(p);
   assert.ok(html.includes(ARCHETYPES.bulwark.name), "архетип показан корнем");
   const branches = archetypeSkills.skillBranchesOf("bulwark");
-  assert.equal(branches.length, 3, "у архетипа три ветки");
+  assert.equal(branches.length, 3, "у бастиона три ветки: «Стена», «Священный свет», «Универсальный боец»");
   for (const br of branches) {
     assert.ok(html.includes(br.name), `ветка «${br.name}» показана`);
     for (const node of br.nodes) {
@@ -45,7 +45,8 @@ test("дерево навыков: корень сверху, три ветки,
     }
   }
   const tiles = html.match(/aria-pressed="(true|false)"/g) ?? [];
-  assert.equal(tiles.length, 13, "12 плиток узлов (3 ветки × 4) и корень-архетип");
+  const nodeCount = branches.reduce((sum, br) => sum + br.nodes.length, 0);
+  assert.equal(tiles.length, nodeCount + 1, `${nodeCount} плиток узлов всех веток и корень-архетип`);
 });
 
 test("дерево навыков: варвар — три ветки по 13 узлов в одной раскладке с корнем", () => {
