@@ -196,7 +196,7 @@ function StandardBranch({ branch, tileProps }: { branch: SkillBranchDef; tilePro
 
 /** «Кровавый путь»: три под-ветки сходятся в «Призыве пакта», за ним — «Короткий пакт». */
 /** Ветки с деревом «три под-ветки → приём-сходимость → спец-узел». */
-const BLOOD_LIKE_BRANCHES = ["blood", "berserk", "giant", "nature"];
+const BLOOD_LIKE_BRANCHES = ["blood", "berserk", "giant", "nature", "wall", "light", "fighter"];
 
 function BloodTree({ branch, tileProps }: { branch: SkillBranchDef; tileProps: TileProps }) {
   const prefix = branch.id;
@@ -254,6 +254,13 @@ function BloodTree({ branch, tileProps }: { branch: SkillBranchDef; tileProps: T
       <NodeTile node={node(`${prefix}_t4`)} {...tileProps} />
       {stem}
       <NodeTile node={node(`${prefix}_p7`)} {...tileProps} />
+      {/* Пассивная База под спец-узлом (только у ветки, где она есть). */}
+      {branch.nodes.some((n) => n.id === `${prefix}_base`) && (
+        <>
+          {stem}
+          <NodeTile node={node(`${prefix}_base`)} {...tileProps} />
+        </>
+      )}
     </div>
   );
 }

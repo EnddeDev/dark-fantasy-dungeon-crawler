@@ -654,7 +654,9 @@ export interface WeaponSkillDef {
     | "guaranteed_crit" | "first_strike" | "debuff_damage" | "counter_thrust"
     | "skill_leech" | "berserk_guard" | "berserk_vortex" | "giant_strike" | "giant_heavy" | "giant_stone" | "giant_weight"
     | "elemental_strike" | "elemental_blast" | "elemental_pair" | "nature_cover" | "curse_brand" | "create_scroll" | "full_guard" | "buff_break"
-    | "blood_oath" | "blood_veil" | "pact_call"
+    | "blood_oath" | "blood_veil" | "pact_call" | "wall_shed" | "wall_unbreak"
+    | "light_advance" | "sunlight_enemy" | "sunlight_self" | "sacred_judgment"
+    | "combo_link" | "combo_double" | "combo_triple" | "combo_storm"
     | TechniqueEffect;
   desc: string;
   /** Приём магический: урон считается магическим (посох и волшебная палочка). */
@@ -1346,6 +1348,16 @@ export const GEAR_BASES: Record<string, GearBaseDef> = normalizeGearBases([
 
 const ARCHETYPE_TECHNIQUES: WeaponSkillDef[] = [
   { id: "bulwark_wall", name: "Стена щитов", intReq: 3, cooldown: 3, scaleStat: "str", scaleMult: 1.6, effect: "guard_wall", desc: "Урон оружия + 1.6×СИЛ; Защита на 2 хода и +4 брони до конца боя." },
+  { id: "wall_shed", name: "Снятие груза", intReq: 3, cooldown: 2, scaleStat: "str", scaleMult: 1.2, effect: "wall_shed", desc: "Урон оружия и Защита. Тратит часть накопленной брони (Копящаяся броня) и снимает негативные эффекты." },
+  { id: "light_advance", name: "Наступление светом", intReq: 3, cooldown: 3, scaleStat: "str", scaleMult: 1.8, effect: "light_advance", desc: "Атака светом: урон оружия и доля брони (50%) тоже светом." },
+  { id: "sunlight_enemy", name: "Сияние", intReq: 4, cooldown: 3, scaleStat: "str", scaleMult: 1.4, effect: "sunlight_enemy", desc: "Урон оружия светом; на врага «Сияние» на 3 раунда: свет каждый раунд, ты лечишься на столько же." },
+  { id: "sunlight_self", name: "Исцеление светом", intReq: 3, cooldown: 3, scaleStat: "str", scaleMult: 1.0, effect: "sunlight_self", desc: "Без удара. На тебя «Сияние» на 3 раунда: лечение каждый раунд." },
+  { id: "sacred_judgment", name: "Священный суд", intReq: 5, cooldown: 4, scaleStat: "str", scaleMult: 2.0, effect: "sacred_judgment", desc: "Урон оружия светом; «Сияние» на врага и на тебя на 3 раунда." },
+  { id: "combo_link", name: "Связка", intReq: 3, cooldown: 3, scaleStat: "str", scaleMult: 1.6, effect: "combo_link", desc: "Два удара разных видов: каждый удар — отдельный тип действия в комбо." },
+  { id: "combo_double", name: "Двойная связка", intReq: 4, cooldown: 3, scaleStat: "str", scaleMult: 2.0, effect: "combo_double", desc: "Два удара и Защита: каждое — отдельный тип действия в комбо." },
+  { id: "combo_triple", name: "Тройная связка", intReq: 5, cooldown: 4, scaleStat: "str", scaleMult: 2.4, effect: "combo_triple", desc: "Три удара разных видов: удар, приём и особое — отдельные типы в комбо." },
+  { id: "combo_storm", name: "Ураган связок", intReq: 5, cooldown: 4, scaleStat: "str", scaleMult: 3.0, effect: "combo_storm", desc: "Четыре удара разных видов: удар, приём, особое и защита — отдельные типы в комбо." },
+  { id: "wall_unbreak", name: "Неприступная стена", intReq: 4, cooldown: 3, scaleStat: "str", scaleMult: 1.0, effect: "wall_unbreak", desc: "Урон оружия и Защита; барьер, равный броне, пока он не поглотит урон." },
   { id: "bulwark_verdict", name: "Приговор лат", intReq: 4, cooldown: 2, scaleStat: "str", scaleMult: 2.2, effect: "armor_damage", desc: "Урон оружия + 2.2×СИЛ и +75% брони к урону." },
   { id: "rage_sweep", name: "Яростный размах", intReq: 4, cooldown: 3, scaleStat: "str", scaleMult: 2.4, effect: "double_attack", desc: "Два обычных удара подряд без дополнительного бонуса; каждый отдельно бросает крит, оглушение и эффекты от удара. Тратит все стаки Озлобления: +4% урона за стак." },
   { id: "skull_split", name: "Раскол черепа", intReq: 5, cooldown: 3, scaleStat: "str", scaleMult: 3.2, effect: "enemy_missing", desc: "Урон оружия + 3.2×СИЛ; за каждые 10% недостающего здоровья врага +6% урона (до 60%; «Предел раскола» поднимает потолок)." },
@@ -1408,7 +1420,7 @@ export function weaponTechniqueDesc(ws: WeaponSkillDef, ranks?: Record<string, n
 
 export const TECHNIQUE_POOL: Record<string, string[]> = {
   abyss: ["void_reap", "pact_drain", "soul_reprise", "blood_veil"],
-  bulwark_mace: ["bulwark_answer", "bulwark_wall", "bulwark_verdict"],
+  bulwark_mace: ["bulwark_answer", "bulwark_wall", "bulwark_verdict", "wall_shed", "wall_unbreak", "light_advance", "sunlight_enemy", "sunlight_self", "sacred_judgment", "combo_link", "combo_double", "combo_triple", "combo_storm"],
   barbarian_greataxe: ["rage_sweep", "skull_split", "berserk_vortex", "berserk_guard", "giant_strike", "giant_heavy", "giant_stone", "giant_weight", "nature_strike", "nature_blast", "nature_cover", "nature_awaken"],
   assassin_stiletto: ["death_mark", "twin_fangs", "opening_strike"],
   duelist_kusarigama: ["shadow_snare", "venom_chain", "empty_step"],
