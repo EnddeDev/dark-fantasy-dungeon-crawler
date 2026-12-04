@@ -299,6 +299,8 @@ export interface BattleState {
       breakFlat?: number;
       breakPct?: number;
       breakRounds?: number;
+      /** Снижения брони по источникам: разные складываются, повтор того же источника обновляет срок и значение. */
+      breaks?: { source: string; flat: number; pct: number; rounds: number }[];
       /** Побои: прибавка к получаемому врагом урону (накапливается), раунды. */
       beatMult?: number;
       beatRounds?: number;
@@ -1558,6 +1560,8 @@ export function newBattle(
   const rule = MONSTER_RULES[b.enemy.def.id];
   if (rule) push(b, `Правило: ${rule.title} — ${rule.text}`, "sys");
   prepareRoundRules(b);
+  /* Запасливость (Лазутчик, P4): метательные кинжалы в начале боя. */
+  if (skOn(b, "scout_p4")) for (let k = 0; k < skv(b, "scout_p4", "count"); k++) addConjured(b, "throwing_knife");
   beginTurn(b);
   return b;
 }
@@ -1575,9 +1579,6 @@ function skc(b: BattleState, key: string): number {
 }
 function sks(b: BattleState, key: string, n: number): void {
   b.p.skillState[key] = n;
-}
-function skAdd(b: BattleState, key: string, cap: number): void {
-  sks(b, key, Math.min(cap, skc(b, key) + 1));
 }
 const rarePower = (b: BattleState, id: RareAffixId, key: string) => b.p.rareAffixPower[id]?.[key] ?? 0;
 const hasLeg = (b: BattleState, id: LegendaryPassiveId) => b.p.legendaryPassives.includes(id);
@@ -1689,6 +1690,22 @@ function comboOnCounter(b: BattleState, dealt: number) {
 }
 
 /** Раскол брони врага: плоское снижение на раунды. Босс не поддаётся, как и прежний раскол. */
+/** Срок «до конца боя»: больше любого боя, уменьшается за ходы врага. */
+const BATTLE_LONG_ROUNDS = 999;
+/** Агрегаты брони врага (breakFlat, breakPct, breakRounds) — сумма живых снижений; читают бой и экран. */
+function syncEnemyBreaks(s: BattleState["enemy"]["statuses"]) {
+  const live = (s.breaks ?? []).filter((x) => x.rounds > 0);
+  s.breaks = live;
+  s.breakFlat = live.reduce((n, x) => n + x.flat, 0);
+  s.breakPct = Math.min(1, live.reduce((n, x) => n + x.pct, 0));
+  s.breakRounds = live.reduce((n, x) => Math.max(n, x.rounds), 0);
+}
+/** Снижение брони из источника: другой источник складывается, тот же — обновляется. */
+function addEnemyBreak(b: BattleState, source: string, flat: number, pct: number, rounds: number) {
+  const s = b.enemy.statuses;
+  s.breaks = [...(s.breaks ?? []).filter((x) => x.source !== source), { source, flat, pct, rounds }];
+  syncEnemyBreaks(s);
+}
 function applyEnemyBreak(b: BattleState, flat: number, pct: number, rounds: number, label: string) {
   if (bossResists(b) || b.enemy.hp <= 0) return;
   /* Расколотый строй (рубеж 10): каждый раскол героя снимает ещё 2 брони на 2 раунда. */
@@ -1699,16 +1716,16 @@ function applyEnemyBreak(b: BattleState, flat: number, pct: number, rounds: numb
   /* Встречный клинок: раскол снимает ещё броню до конца раунда. */
   if (isDuelist(b) && hasGearPassive(b, "duelist_phantom")) b.enemy.statuses.breakExtra = passivePower(b, "duelist_phantom", "shatter");
   addCombo(b);
-  b.enemy.statuses.breakFlat = flat;
-  b.enemy.statuses.breakPct = pct;
-  b.enemy.statuses.breakRounds = rounds;
-  push(b, `${label}: броня ${b.enemy.def.name} ${pct > 0 ? `−${Math.round(pct * 100)}%` : `−${flat}`} на ${rounds} раунда (сейчас ${enemyArmorNow(b.enemy)}).`, "p");
+  addEnemyBreak(b, label, flat, pct, rounds);
+  const span = rounds >= BATTLE_LONG_ROUNDS ? "до конца боя" : `на ${rounds} раунда`;
+  push(b, `${label}: броня ${b.enemy.def.name} ${pct > 0 ? `−${Math.round(pct * 100)}%` : `−${flat}`} ${span} (сейчас ${enemyArmorNow(b.enemy)}).`, "p");
 }
 
 /** Приёмы, которые не атакуют сами: их нет в цикле ударов. */
 const NO_ATTACK_EFFECTS = new Set<string>([
   "fencing_pierce", "prepare", "bubble", "healing_rain", "wall", "reverse_grip", "eruption", "life_draw", "spear_forward",
   "spark", "blood_veil", "berserk_guard", "giant_stone", "nature_cover", "sunlight_self",
+  "venom_fog", "poison_knife", "dagger_volley", "precise_throw", "blade_storm",
 ]);
 /** Прямой урон без броска оружия: Искра, Выброс, Вытягивание жизни. */
 const DIRECT_DAMAGE_EFFECTS = new Set<string>(["spark", "eruption", "life_draw"]);
@@ -1945,7 +1962,7 @@ export function techniqueBonusNow(b: BattleState, ws: WeaponSkillDef): number {
     const cap = skOn(b, "shade_up") ? skv(b, "shade_up", "cap") / 100 : 0.4;
     bonus = Math.round(bonus * (1 + Math.min(cap, stacks * techValue(ws, 0.10, 100))));
   }
-  if (eff === "first_strike" && b.round <= quietWindow(b)) bonus = Math.round(bonus * techValue(ws, 2, 100));
+  if (eff === "first_strike" && b.round <= FIRST_STRIKE_ROUNDS) bonus = Math.round(bonus * techValue(ws, 2, 100));
   return bonus;
 }
 function skillDamageMult(b: BattleState) {
@@ -1973,14 +1990,10 @@ export function weaponTechniqueBonus(stat: number, scaleMult: number, skillScale
   const x = Math.min(stat, TECHNIQUE_STAT_CAP);
   return (x * (x + scaleMult + skillScale)) / 2;
 }
-/** Окно Удара открытия: 2 раунда, с Долгим открытием — 3/4/5. */
-function quietWindow(b: BattleState): number {
-  return skOn(b, "quiet_up") ? skv(b, "quiet_up", "rounds") : 2;
-}
-/** Метка смерти: крит гарантирован до этого раунда (2, с Долгой меткой — 3/4/5). */
-function markLimit(b: BattleState): number {
-  return skOn(b, "mark_up") ? skv(b, "mark_up", "rounds") : 2;
-}
+/** Окно Удара открытия (приём): первые 2 раунда. */
+const FIRST_STRIKE_ROUNDS = 2;
+/** Метка смерти (приём): крит гарантирован в первые 2 раунда. */
+const DEATH_MARK_ROUNDS = 2;
 /** Выжидание: первый удар раунда, если в прошлом раунде героя не было атаки. */
 function waitOpen(b: BattleState): boolean {
   return skOn(b, "wait_passive") && (b.p.skillState.lastAttack ?? -9) !== b.round - 1 && skc(b, "waitRound") !== b.round;
@@ -2007,11 +2020,75 @@ function quillBonusNow(b: BattleState): number {
 function quillTechMult(b: BattleState): number {
   return skOn(b, "quill_tech") ? 1 + quillBonusNow(b) : 1;
 }
-/** Эхо метки: первый крит после окончания метки повторяется с шансом; проверка один раз за бой. */
-function markEchoDue(b: BattleState, crit: boolean): boolean {
-  if (!crit || !skOn(b, "mark_fx") || b.enemy.hp <= 0 || b.round <= markLimit(b) || skc(b, "echoChecked") > 0) return false;
-  sks(b, "echoChecked", 1);
-  return Math.random() < skv(b, "mark_fx", "chance") / 100;
+/* Мастер ядов (ветка «toxin»), Скрытый убийца («unseen»), Лазутчик («scout»). */
+/** Срок яда Мастера ядов: Глубокий яд (N1) добавляет раунды. */
+function toxinRounds(b: BattleState, rounds: number): number {
+  return rounds + (skOn(b, "toxin_n1") ? skv(b, "toxin_n1", "rounds") : 0);
+}
+/** Тик яда на враге: Ядовитый клинок (P1) +%. */
+function toxinTickMult(b: BattleState): number {
+  return skOn(b, "toxin_p1") ? 1 + skv(b, "toxin_p1", "pct") / 100 : 1;
+}
+/** Ядовитый уворот (P5): уклонение накладывает яд на врага на 2 раунда; Ядовитое уклонение (P6) усиливает тик. */
+function venomDodge(b: BattleState) {
+  if (!skOn(b, "toxin_p5") || b.enemy.hp <= 0) return;
+  if (Math.random() >= skv(b, "toxin_p5", "chance") / 100) return;
+  const tickMult = skOn(b, "toxin_p6") ? 1 + skv(b, "toxin_p6", "pct") / 100 : 1;
+  const stacksBefore = b.enemy.statuses.poisonStacks ?? 0;
+  applyEnemyStatus(b, "poison", toxinRounds(b, 2), Math.round(skillDotTick("poison", b.p.level, b.enemy.maxHp) * tickMult));
+  /* Иммунитет и сопротивление выходят раньше и стаков не добавляют: строка только при реальном наложении. */
+  if ((b.enemy.statuses.poisonStacks ?? 0) > stacksBefore) push(b, `Ядовитый уворот: ${b.enemy.def.name} отравлен.`, "p");
+}
+/** После крита: Слабое место (N1), Холодная сталь (P4) — выносливость, заряд Шквала критов (P3). */
+function unseenOnCrit(b: BattleState, crit: boolean) {
+  if (!crit) return;
+  if (skOn(b, "unseen_n1") && b.enemy.hp > 0) {
+    b.enemy.statuses.vulnRounds = 2;
+    b.enemy.statuses.vulnPct = skv(b, "unseen_n1", "pct");
+    push(b, `Слабое место: ${b.enemy.def.name} получает +${b.enemy.statuses.vulnPct}% урона на 2 раунда.`, "p");
+  }
+  if (skOn(b, "unseen_p4")) {
+    const gain = Math.min(b.p.staminaMax - b.p.stamina, skv(b, "unseen_p4", "stamina"));
+    if (gain > 0) {
+      b.p.stamina += gain;
+      push(b, `Холодная сталь: +${gain} выносливости.`, "p");
+    }
+  }
+  if (skOn(b, "unseen_p3")) sks(b, "critChain", 1);
+}
+/** Расходники Лазутчика, которые наносят урон: Снаряжение (P1), Мастер бросков (P6), Крепкий клинок (N1), Тайник (P7). */
+const SCOUT_DAMAGE_USES = new Set(["throw", "poison", "explosion", "acid", "damage", "burn_flask"]);
+function scoutItemMult(b: BattleState, def: ItemDef): number {
+  if (def.kind === "scroll" || !SCOUT_DAMAGE_USES.has(def.use?.type ?? "")) return 1;
+  let m = 1;
+  if (skOn(b, "scout_p1")) m *= 1 + skv(b, "scout_p1", "pct") / 100;
+  if (skOn(b, "scout_p6") && def.use?.type === "throw") m *= 1 + skv(b, "scout_p6", "pct") / 100;
+  if (skOn(b, "scout_n1") && def.id === "throwing_knife") m *= 1 + skv(b, "scout_n1", "pct") / 100;
+  if (skc(b, "stashTurn") > 0) m *= 1.25;
+  return m;
+}
+/** Тики яда и горения от расходников: Усиленный яд (N2) +%. */
+function scoutTick(b: BattleState, tick: number): number {
+  return skOn(b, "scout_n2") ? Math.round(tick * (1 + skv(b, "scout_n2", "pct") / 100)) : tick;
+}
+/** Срок расходника: Долгий эффект (P2) добавляет раунды к сроку из данных или к умолчанию. */
+function itemRounds(b: BattleState, rounds: number | undefined, fallback: number): number {
+  return (rounds ?? fallback) + (skOn(b, "scout_p2") ? skv(b, "scout_p2", "rounds") : 0);
+}
+/** Быстрая рука (P3): расходник из рюкзака тратит меньше выносливости. */
+function scoutItemCost(b: BattleState, cost: number): number {
+  if (cost <= 0 || !skOn(b, "scout_p3")) return cost;
+  return Math.max(1, Math.round((cost * (100 - skv(b, "scout_p3", "pct"))) / 100));
+}
+/** Бросок метательного кинжала из сумки или созданного в бою: кинжал тратится, урон — как у расходника Лазутчика. */
+function throwKnife(b: BattleState, mult: number): number {
+  const def = ITEMS["throwing_knife"];
+  if (!def || b.enemy.hp <= 0 || !battleItemAvailable(b, "throwing_knife")) return 0;
+  spendBagItem(b, "throwing_knife");
+  const dmg = Math.max(1, Math.round(consumablePowerWithGear(b, def) * scoutItemMult(b, def) * mult));
+  const dealt = hitEnemy(b, dmg, "phys", " [Метательный кинжал]");
+  applyVamp(b, dealt, 0, "consumable", "phys");
+  return dealt;
 }
 /** Снимает один негативный эффект с героя (первый по порядку). */
 function rageBonus(b: BattleState): number {
@@ -2698,14 +2775,12 @@ function oilOnHit(b: BattleState, _hitDamage: number) {
       applyOilTick(b, "ice", power, s.oilCut ?? 0, "ice");
       return;
     case "sunder": {
-      b.enemy.statuses.breakFlat = power;
-      b.enemy.statuses.breakRounds = OIL_ROUNDS;
+      addEnemyBreak(b, "Раскол (масло)", power, 0, OIL_ROUNDS);
       push(b, `Раскол: броня ${b.enemy.def.name} −${power} на ${OIL_ROUNDS} раунда.`, "p");
       return;
     }
     case "weak": {
-      b.enemy.statuses.breakPct = power;
-      b.enemy.statuses.breakRounds = OIL_ROUNDS;
+      addEnemyBreak(b, "Разрушение (масло)", 0, power, OIL_ROUNDS);
       push(b, `Разрушение: броня ${b.enemy.def.name} −${Math.round(power * 100)}% на ${OIL_ROUNDS} раунда.`, "p");
       return;
     }
@@ -3152,7 +3227,6 @@ function calcWeaponRoll(
     skill?: boolean; forceCrit?: boolean; multi?: boolean; hand?: HandStrike; kind?: AttackKind; preview?: boolean;
     /** Первый удар действия героя (Тяжёлый замах, Разгон). */ opening?: boolean;
     /** Удар контратаки (Выжидание). */ counter?: boolean;
-    /** Второй удар Парных клыков (Разгон на втором ударе). */ rushSecond?: boolean;
     /** id приёма оружия, для бонусов узлов. */ tech?: string;
   } = {},
 ) {
@@ -3191,6 +3265,8 @@ function calcWeaponRoll(
   const comboKinds = comboKindsNow(b);
   if (comboKinds > 1 && skOn(b, "fighter_p1")) damageMult += ((comboKinds - 1) * skv(b, "fighter_p1", "pct")) / 100;
   if (comboKinds >= 3 && skOn(b, "fighter_p4")) damageMult += skv(b, "fighter_p4", "pct") / 100;
+  /* Отравленная рана (Мастер ядов, P3): обычная атака по отравленному врагу. */
+  if (!opts.skill && !opts.counter && skOn(b, "toxin_p3") && b.enemy.statuses.poison > 0) damageMult += skv(b, "toxin_p3", "pct") / 100;
   /* Навыки архетипа (дерево): Тяжесть, Живучесть, Тёмный отпечаток и первые удары хода и раунда. */
   if (opts.skill && skOn(b, "vitality_passive") && b.p.hp < b.p.maxHp * 0.5) damageMult += skv(b, "vitality_passive", "pct") / 100;
   /* Берсерк: Бешенство (P2) — приёмы сильнее при ОЗ ниже 50%; Озлобление (P1) — обычная атака +% за стак. */
@@ -3203,12 +3279,6 @@ function calcWeaponRoll(
   if (opts.skill && skOn(b, "brand_passive") && b.enemy.statuses.curse > 0) {
     const brandTwice = opts.tech === "curse_brand" && skOn(b, "brand_tech") ? 2 : 1;
     damageMult += (skv(b, "brand_passive", "pct") / 100) * brandTwice;
-  }
-  if (opts.opening && !opts.preview) {
-    if (skc(b, "prevAttack") > 0 && skOn(b, "rush_passive")) damageMult += skv(b, "rush_passive", "bonus") / 100;
-  }
-  if (opts.rushSecond && !opts.preview && skOn(b, "rush_tech") && skc(b, "prevAttack") > 0 && skOn(b, "rush_passive")) {
-    damageMult += skv(b, "rush_passive", "bonus") / 100;
   }
   if ((opts.opening || opts.counter) && !opts.preview && waitOpen(b)) {
     damageMult += skv(b, "wait_passive", "bonus") / 100;
@@ -3232,13 +3302,20 @@ function calcWeaponRoll(
   if (hasLeg(b, "executioner") && b.enemy.hp <= b.enemy.maxHp * 0.5) d = Math.round(d * (1 + legPower(b, "executioner", "damage") / 100));
 
   const combatCrit: number[] = [];
-  /* Чутьё: каждый стак даёт +2% шанса крита. */
-  if (skOn(b, "mark_passive") && skc(b, "mark") > 0) combatCrit.push((skc(b, "mark") * 2) / 100);
+  /* Острый глаз (P1) — шанс крита; Добивание (N2) — при ОЗ врага ниже 30%; Шквал критов (P3) — после крита. */
+  if (skOn(b, "unseen_p1")) combatCrit.push(skv(b, "unseen_p1", "pct") / 100);
+  if (skOn(b, "unseen_n2") && b.enemy.hp < b.enemy.maxHp * 0.3) combatCrit.push(skv(b, "unseen_n2", "pct") / 100);
+  if (!opts.preview && skOn(b, "unseen_p3") && skc(b, "critChain") > 0) {
+    combatCrit.push(skv(b, "unseen_p3", "pct") / 100);
+    sks(b, "critChain", 0);
+  }
   if (b.round <= 1 && hasPassive(b, "arch_assassin_5")) combatCrit.push(0.25);
   if (b.round <= 2 && hasGearPassive(b, "assassin_shadow")) combatCrit.push(passivePower(b, "assassin_shadow", "crit") / 100);
   if (b.p.statuses.quickblade > 0) combatCrit.push(0.25);
   const critChance = combatChance(b.p.chanceLayers.crit, combatCrit);
   let critMult = b.p.critDamage;
+  /* Меткий удар (Скрытый убийца, P2): урон крита +%. */
+  if (skOn(b, "unseen_p2")) critMult += skv(b, "unseen_p2", "pct") / 100;
   if (b.round <= 1 && hasPassive(b, "arch_assassin_5")) critMult += 0.5;
   if (b.round <= 2 && hasGearPassive(b, "assassin_shadow")) critMult += passivePower(b, "assassin_shadow", "critMult") / 100;
   if (b.p.statuses.quickblade > 0) critMult += 0.5;
@@ -3247,6 +3324,11 @@ function calcWeaponRoll(
   if (!opts.preview && (forceCrit || (critChance > 0 && Math.random() < critChance))) {
     d *= critMult;
     crit = true;
+    /* Затаённая сила (Скрытый убийца, P6): первый крит после «Второго дыхания тьмы» сильнее. */
+    if (skc(b, "breathFresh") > 0) {
+      if (skOn(b, "unseen_p6")) d *= 1 + skv(b, "unseen_p6", "pct") / 100;
+      sks(b, "breathFresh", 0);
+    }
   }
   return { d: Math.max(1, Math.round(d * mult * biomeStrikeMult(b.biome))), crit };
 }
@@ -3255,6 +3337,8 @@ export function applyVamp(b: BattleState, dealt: number, extraRatio = 0, source:
   let ratio = rarePower(b, "vamp", "ratio") / 100 + extraRatio;
   if (kind === "phys") ratio += effectPower(b, "vamp") / 100;
   else ratio += effectPower(b, "magic_vamp") / 100;
+  /* Магический вампиризм (Мастер ядов, P4): магический урон возвращает ОЗ. */
+  if (kind === "magic" && skOn(b, "toxin_p4")) ratio += skv(b, "toxin_p4", "pct") / 100;
   const elixirVamp = kind === "phys" ? b.p.statuses.buffs?.vamp : b.p.statuses.buffs?.magic_vamp;
   if (elixirVamp && (kind === "magic" || source === "weapon" || source === "skill")) ratio += elixirVamp.value;
   if (source === "weapon" || source === "skill" || source === "any") ratio += effectPower(b, "vamp_str") / 100;
@@ -3844,6 +3928,8 @@ function elementalHit(
   strike = false,
 ): number {
   const mult = enemyElementMult(b, element);
+  /* Едкая кислота (Мастер ядов, P2): кислотный урон +%. */
+  if (element === "acid" && skOn(b, "toxin_p2")) raw = Math.round(raw * (1 + skv(b, "toxin_p2", "pct") / 100));
   if (element && mult <= 0) {
     flash(b, "e", "miss", 0);
     push(b, `${b.enemy.def.name} не получает урона от стихии (${ELEMENT_NAMES[element]}).${note}`, "sys", element);
@@ -4091,14 +4177,6 @@ export function incoming(
     push(b, `Полная защита поглощает удар (${src}).`, "p");
     return false;
   }
-  /* Тихий шаг: в первые 2 раунда враг может промахнуться мимо героя; промах открывает Удар открытия. */
-  if (!noEvade && !pure && !ignoreDefense && b.queue[b.idx] === "e" && b.round <= 2 && skOn(b, "quiet_passive") && Math.random() < skv(b, "quiet_passive", "miss") / 100) {
-    sks(b, "quietMissed", 1);
-    flash(b, "p", "miss", 0);
-    push(b, `Тихий шаг: ${src} проходит мимо тебя.`, "e");
-    b.strikeEvaded = true;
-    return false;
-  }
   if (!noEvade && !pure && b.p.statuses.dodgeNext > 0) {
     b.p.statuses.dodgeNext--;
     b.strikeEvaded = true;
@@ -4130,6 +4208,7 @@ export function incoming(
     b.strikeEvaded = true;
     grantDodgeAction(b);
     b.p.statuses.dodgedRound = b.round;
+    venomDodge(b);
     glancingBlow(b, raw, kind, src);
     return false;
   }
@@ -4330,9 +4409,11 @@ function enemyDotTick(b: BattleState, key: "bleed" | "poison" | "burn" | "chill"
   } else if (key === "poison") {
     if (s.poison <= 0) return false;
     const stacks = enemyDotStacks(b, "poison");
-    const d = s.poisonTick * stacks;
+    const d = Math.round(s.poisonTick * stacks * toxinTickMult(b));
     b.enemy.hp -= d;
     if (d > 0) flash(b, "e", "hit", d, "poison");
+    /* Магический вампиризм (Мастер ядов, P4): тик яда возвращает часть урона в ОЗ. */
+    if (d > 0 && skOn(b, "toxin_p4")) applyVamp(b, d, 0, "any", "magic");
     push(b, `Яд разъедает ${name}: −${d} ОЗ${stacks > 1 ? ` (${stacks} наложения)` : ""}.`, "p");
   } else if (key === "burn") {
     if (s.burn <= 0) return false;
@@ -4472,13 +4553,13 @@ function endTurnDurations(b: BattleState) {
     es.blight = Math.max(0, es.blight - 1);
     es.burn = Math.max(0, es.burn - 1);
     es.curse = Math.max(0, es.curse - 1);
-    if ((es.breakRounds ?? 0) > 0) {
-      es.breakRounds = (es.breakRounds ?? 0) - 1;
-      if (es.breakRounds === 0) {
-        es.breakFlat = 0;
-        es.breakPct = 0;
-        push(b, `Раскол брони ${b.enemy.def.name} спадает.`, "e");
+    if ((es.breaks ?? []).length > 0) {
+      const before = es.breaks ?? [];
+      es.breaks = before.map((x) => ({ ...x, rounds: x.rounds - 1 }));
+      for (const x of before) {
+        if (x.rounds - 1 <= 0 && x.rounds > 0) push(b, `Снижение брони «${x.source}» у ${b.enemy.def.name} спадает.`, "e");
       }
+      syncEnemyBreaks(es);
     }
     if ((es.eruptRounds ?? 0) > 0) {
       es.eruptRounds = (es.eruptRounds ?? 0) - 1;
@@ -4521,6 +4602,16 @@ function beginTurn(b: BattleState) {
   if (!side) return;
   /* Защита героя держится до начала его следующего хода; внутри хода её не сбрасывают другие действия. */
   if (side === "p") {
+    /* Второе дыхание тьмы (Скрытый убийца, P5): прошлый ход закончен с выносливостью 0 и комбо из двух и более разных действий —
+       в этом ходу восстанавливается доля макс. выносливости. Проверка до сброса комбо и до Передышки. */
+    if (skOn(b, "unseen_p5") && b.p.stamina === 0 && popcountKinds(skc(b, "comboMask")) >= 2) {
+      const gain = Math.min(b.p.staminaMax, Math.round((b.p.staminaMax * skv(b, "unseen_p5", "pct")) / 100));
+      b.p.stamina = gain;
+      sks(b, "breathFresh", 1);
+      push(b, `Второе дыхание тьмы: +${gain} выносливости.`, "p");
+    }
+    /* Тайник ассасина (P7): расходники +25% только в том ходу, где использован. */
+    sks(b, "stashTurn", 0);
     /* Навыки: что было в прошлом ходу героя. */
     sks(b, "prevAttack", skc(b, "turnAttacked"));
     sks(b, "turnAttacked", 0);
@@ -5151,6 +5242,23 @@ function runArchetypeSpecial(b: BattleState, arch: ArchetypeId) {
     applyVamp(b, dealt, 0.2, "weapon");
     if (dealt > 0) oilOnHit(b, dealt);
     weaponHitEffects(b);
+    unseenOnCrit(b, true);
+    /* Токсичный клинок (Мастер ядов, P7): яд на врага на 3 раунда. */
+    if (skOn(b, "toxin_p7") && b.enemy.hp > 0) applyEnemyStatus(b, "poison", toxinRounds(b, 3), skillDotTick("poison", b.p.level, b.enemy.maxHp));
+    /* Охота во тьме (Скрытый убийца, P7): +20% макс. выносливости. */
+    if (skOn(b, "unseen_p7")) {
+      const gain = Math.min(b.p.staminaMax - b.p.stamina, Math.round(b.p.staminaMax * 0.2));
+      if (gain > 0) {
+        b.p.stamina += gain;
+        push(b, `Охота во тьме: +${gain} выносливости.`, "p");
+      }
+    }
+    /* Тайник ассасина (Лазутчик, P7): метательный кинжал; расходники в этом ходу +25% урона. */
+    if (skOn(b, "scout_p7")) {
+      addConjured(b, "throwing_knife");
+      sks(b, "stashTurn", 1);
+      push(b, "Тайник ассасина: метательный кинжал; расходники в этом ходу +25% урона.", "p");
+    }
   } else if (arch === "duelist") {
     duelistCounterVolley(b);
   } else if (arch === "warlock") {
@@ -5380,7 +5488,7 @@ function actionStaminaCostBase(b: BattleState, a: PlayerAction): number {
     case "struggle":
       return spitSurcharge(b, STAMINA_STRUGGLE);
     case "item":
-      return isFreePouchUse(b, a.id) ? 0 : spitSurcharge(b, STAMINA_BACKPACK);
+      return isFreePouchUse(b, a.id) ? 0 : scoutItemCost(b, spitSurcharge(b, STAMINA_BACKPACK));
     default:
       return 0;
   }
@@ -5489,6 +5597,11 @@ function actInternal(b0: BattleState, a: PlayerAction, takeTurn: boolean): Battl
       b.armorIgnore = 0;
       const strikes = (b.p.hands ?? []).length ? b.p.hands : [undefined];
       const kind: AttackKind = a.kind ?? "normal";
+      /* Бросок с плеча (Лазутчик, P5): атака с шансом создаёт метательный кинжал. */
+      if (skOn(b, "scout_p5") && Math.random() < skv(b, "scout_p5", "chance") / 100) {
+        addConjured(b, "throwing_knife");
+        push(b, "Бросок с плеча: в сумке появился метательный кинжал.", "p");
+      }
       for (let i = 0; i < strikes.length && b.enemy.hp > 0; i++) {
         const hand = strikes[i];
         const label =
@@ -5519,13 +5632,7 @@ function actInternal(b0: BattleState, a: PlayerAction, takeTurn: boolean): Battl
         b.p.firstAttackDone = true;
         if (firstStrike && i === 0) firstStrikeStun(b);
         weaponHitEffects(b);
-        /* Чутьё: криты копят стаки; Эхо метки повторяет первый крит после метки; полный замах может оглушить. */
-        if (crit) skAdd(b, "mark", skv(b, "mark_passive", "max"));
-        if (markEchoDue(b, crit)) {
-          const echo = calcWeaponRoll(b, 1, 0, { hand, kind });
-          const echoDealt = hitEnemy(b, echo.d, "phys", `${label} [Эхо метки]${critTag(echo.crit)}`, true, undefined, acc);
-          applyVamp(b, echoDealt, 0, "weapon");
-        }
+        unseenOnCrit(b, crit);
         if (crit && hasPassive(b, "arch_assassin_10")) {
           const heal = healPlayer(b, Math.max(1, Math.round(dealt * 0.15)));
           if (heal > 0) push(b, `Тень смерти: крит возвращает +${heal} здоровья.`, "p");
@@ -5602,11 +5709,12 @@ function actInternal(b0: BattleState, a: PlayerAction, takeTurn: boolean): Battl
       /* Стихийный удар тратит заряды стихий по +3%, приёмы Озлобления — по +4%. */
       const chargeBefore = ws.id === "nature_strike" ? skc(b, "charge") : 0;
       const furyMult = 1 + (furyBefore * BERSERK_FURY_PER_STACK + chargeBefore * NATURE_CHARGE_PER_STACK) / 100;
-      const markStacks = eff === "guaranteed_crit" && skOn(b, "mark_tech") ? skc(b, "mark") : 0;
-      const markMult = 1 + markStacks * 0.04;
       if (b.p.statuses.sealItems > 0 && techniqueHitKind({ magic: ws.magic, effect: eff }) === "magic") return err("Немота запрещает магические приёмы в этот ход.");
+      if (eff === "dagger_volley" || eff === "precise_throw") {
+        if (!battleItemAvailable(b, "throwing_knife")) return err("Нужен метательный кинжал в сумке или созданный в бою.");
+      }
       const trueDamage = eff === "pierce" || eff === "chill" || eff === "leech" || eff === "skill_leech";
-      const hits = COMBO_TECH_HITS[eff ?? ""] ?? (eff === "double_attack" ? scaleIntegerByLevel(2, ws.level ?? 1) : eff === "double_cut" || eff === "berserk_vortex" || eff === "elemental_pair" ? 2 : NO_ATTACK_EFFECTS.has(eff ?? "") ? 0 : 1);
+      const hits = COMBO_TECH_HITS[eff ?? ""] ?? (eff === "double_attack" ? scaleIntegerByLevel(2, ws.level ?? 1) : eff === "double_cut" || eff === "berserk_vortex" || eff === "elemental_pair" ? 2 : NO_ATTACK_EFFECTS.has(eff ?? "") ? 0 : eff === "execution_dark" && b.enemy.hp < b.enemy.maxHp * 0.5 ? 2 : 1);
       /* Кровавый путь: Клятва крови даёт атаке +25% на 3 хода (включая этот приём); Призыв пакта — +2 концентрации (−1 за приём компенсирует adjustConcentration). */
       if (eff === "blood_oath") {
         b.p.statuses.bloodOathTurns = 3;
@@ -5658,28 +5766,29 @@ function actInternal(b0: BattleState, a: PlayerAction, takeTurn: boolean): Battl
       for (let i = 0; i < hits; i++) {
         //.Multi-hit: каждый удар — отдельная обычная атака без бонуса приёма.
         const isMulti = eff === "double_attack" || eff === "berserk_vortex" || COMBO_TECH_HITS[eff ?? ""] !== undefined;
-        /* Удар открытия после промаха врага критует; Метка смерти гарантирует крит до своего предела. */
-        const quietCrit = eff === "first_strike" && skOn(b, "quiet_tech") && skc(b, "quietMissed") > 0 && b.round <= quietWindow(b);
-        const markCrit = eff === "guaranteed_crit" && b.round <= markLimit(b);
+        /* Гарантированный крит: Метка смерти (первые 2 раунда), Удар из тени, Казнь во тьме. */
+        const guaranteedCrit = eff === "shadow_strike" || eff === "execution_dark" || (eff === "guaranteed_crit" && b.round <= DEATH_MARK_ROUNDS);
         const rolled = calcWeaponRoll(b, 1, isMulti ? 0 : bonus, {
           skill: !isMulti,
           multi: isMulti,
           tech: ws.id,
           opening: opening && i === 0,
-          rushSecond: ws.id === "twin_fangs" && i === 1,
-          forceCrit: !isMulti && (markCrit || quietCrit),
+          forceCrit: !isMulti && guaranteedCrit,
         });
         const crit = rolled.crit;
         const halfAttack = eff === "sweep" || eff === "snake_lunge" || eff === "seize";
         const sledgeMiss = eff === "sledge" && !rollHeroHit(heroAccuracy(b, mainHandClass(b), "normal"), heroEvasion(b));
-        /* Усиление Парных клыков: второй удар сильнее. Размах и Метка множат удар запасом стаков. */
-        const secondMult = ws.id === "twin_fangs" && i === 1 && skOn(b, "rush_up") ? 1 + skv(b, "rush_up", "bonus") / 100 : 1;
+        /* Мастер ядов: кислотные приёмы +% (P2); Затаённый выпад удваивает урон при комбо из трёх разных действий. */
+        const acidMult = (eff === "acid_spit" || eff === "deadly_cocktail") && skOn(b, "toxin_p2") ? 1 + skv(b, "toxin_p2", "pct") / 100 : 1;
+        const lungeMult = eff === "veiled_lunge" && comboKindsNow(b) >= 3 ? 2 : 1;
         const oathMult = (b.p.statuses.bloodOathTurns ?? 0) > 0 ? 1.25 : 1;
-        const d = Math.round(rolled.d * furyMult * markMult * secondMult * drainedMult * oathMult * (executeNow ? 1.5 : 1) * (halfAttack || sledgeMiss ? 0.5 : 1) * techniqueExtraMultNow(b, ws, chargeBefore));
+        const d = Math.round(rolled.d * furyMult * drainedMult * oathMult * acidMult * lungeMult * (executeNow ? 1.5 : 1) * (halfAttack || sledgeMiss ? 0.5 : 1) * techniqueExtraMultNow(b, ws, chargeBefore));
         /* Пробивающие приёмы (пронзить, холод, высасывание) — магические удары, но вампиризм считают физическим. */
         const hitKind = techniqueHitKind({ magic: ws.magic, effect: eff });
         const tag = ` [Приём: ${ws.name}${crit ? ", КРИТ!" : ""}${hits > 1 ? ` ${i + 1}/${hits}` : ""}]`;
         let dealt: number;
+        /* Магическая часть удара (Смертельный коктейль): вампиризм считается магическим. */
+        let magicVamp = 0;
         if (bloodDrain) {
           /* Отток пакта: физическая часть проходит сквозь броню, магическая — отдельным ударом. */
           const magicPart = Math.round(d * magicShare);
@@ -5687,6 +5796,14 @@ function actInternal(b0: BattleState, a: PlayerAction, takeTurn: boolean): Battl
           dealt = hitEnemy(b, d - magicPart, "phys", tag, true);
           b.p.statuses.ignoreArmorNow = 0;
           if (magicPart > 0 && b.enemy.hp > 0) dealt += hitEnemy(b, magicPart, "magic", tag + " [магическая часть]", true);
+        } else if (eff === "deadly_cocktail") {
+          /* Смертельный коктейль (Мастер ядов, T4): половина урона магическая. */
+          const magicPart = Math.round(d * 0.5);
+          dealt = hitEnemy(b, d - magicPart, "phys", tag, true);
+          if (magicPart > 0 && b.enemy.hp > 0) {
+            magicVamp = hitEnemy(b, magicPart, "magic", tag + " [магическая часть]", true);
+            dealt += magicVamp;
+          }
         } else if (LIGHT_TECH_EFFECTS.has(eff ?? "")) {
           /* Световой приём: урон оружия светом (P2 — в множителе приёма). */
           dealt = lightStrike(b, d, tag, false);
@@ -5699,17 +5816,9 @@ function actInternal(b0: BattleState, a: PlayerAction, takeTurn: boolean): Battl
           dealt = hitEnemy(b, d, hitKind, tag, true);
         }
         dealtTotal += dealt;
-        applyVamp(b, dealt, 0, "weapon", trueDamage ? "phys" : hitKind);
-        /* Чутьё: криты копят стаки. Полный замах может оглушить. Парные клыки кровоточат. Оглушающая ярость — от 3 стаков. */
-        if (crit) skAdd(b, "mark", skv(b, "mark_passive", "max"));
-        if (ws.id === "twin_fangs" && skOn(b, "rush_fx") && b.enemy.hp > 0) {
-          applyEnemyStatus(b, "bleed", skv(b, "rush_fx", "rounds"), skillDotTick("bleed", b.p.level, b.enemy.maxHp));
-        }
-        if (markEchoDue(b, crit)) {
-          const echo = calcWeaponRoll(b, 1, 0, { skill: true, tech: ws.id });
-          const echoDealt = hitEnemy(b, echo.d, hitKind, ` [Эхо метки]${critTag(echo.crit)}`, true);
-          applyVamp(b, echoDealt, 0, "skill", trueDamage ? "magic" : "phys");
-        }
+        applyVamp(b, dealt - magicVamp, 0, "weapon", trueDamage ? "phys" : hitKind);
+        if (magicVamp > 0) applyVamp(b, magicVamp, 0, "weapon", "magic");
+        unseenOnCrit(b, crit);
         if (dealt > 0) oilOnHit(b, dealt);
         if (crit && hasPassive(b, "arch_assassin_10")) {
           healPlayer(b, Math.max(1, Math.round(dealt * 0.15)));
@@ -5736,19 +5845,12 @@ function actInternal(b0: BattleState, a: PlayerAction, takeTurn: boolean): Battl
       if (furyBefore > 0) sks(b, "fury", 0);
       if (chargeBefore > 0) sks(b, "charge", 0);
       if (ELEMENTAL_EFFECTS.has(eff ?? "")) gainNatureCharge(b);
-      if (eff === "guaranteed_crit" && skOn(b, "mark_tech")) sks(b, "mark", 0);
-      if (eff === "first_strike") sks(b, "quietMissed", 0);
       if (firstStrike) firstStrikeStun(b);
 
       /* Ответ бастиона включает Защиту (как у Стены). */
       if (ws.id === "bulwark_answer" || eff === "combo_double") b.p.guard = true;
       dealtTotal += techniqueDirectEffect(b, ws, executeNow);
       /* Эффекты узлов «Новый эффект» у приёмов: слабое место, сломанная броня, кровотечение, оглушение захвата. */
-      if (eff === "first_strike" && skOn(b, "quiet_fx") && b.enemy.hp > 0) {
-        b.enemy.statuses.vulnRounds = 2;
-        b.enemy.statuses.vulnPct = skv(b, "quiet_fx", "pct");
-        push(b, `Слабое место: ${b.enemy.def.name} получает +${b.enemy.statuses.vulnPct}% урона на 2 раунда.`, "p");
-      }
       /* Раздробление (Великан N2): приём сбивает броню врага. Сбивающий удар (Природа N2): снимает один положительный эффект врага. */
       if (hits > 0 && skOn(b, "giant_n2") && b.enemy.hp > 0) applyEnemyBreak(b, 0, 0.25, skv(b, "giant_n2", "rounds"), "Раздробление");
       if (hits > 0 && skOn(b, "nature_n2") && b.enemy.hp > 0 && Math.random() < skv(b, "nature_n2", "chance") / 100) applyDepletion(b, 0);
@@ -5761,6 +5863,10 @@ function actInternal(b0: BattleState, a: PlayerAction, takeTurn: boolean): Battl
         push(b, `Оглушающий захват: ${b.enemy.def.name} оглушён на ход.`, "p");
       }
 
+      /* Кислотный ожог (Мастер ядов, N2): кислотный удар снижает броню врага на 2 раунда. */
+      if ((eff === "acid_spit" || eff === "deadly_cocktail") && dealtTotal > 0 && b.enemy.hp > 0 && skOn(b, "toxin_n2")) {
+        applyEnemyBreak(b, skv(b, "toxin_n2", "armor"), 0, toxinRounds(b, 2), "Кислотный ожог");
+      }
       if (eff === "bleed") {
         applyEnemyStatus(b, "bleed", techValue(ws, 3), skillDotTick("bleed", b.p.level, b.enemy.maxHp));
         push(b, `${b.enemy.def.name} истекает кровью (${b.enemy.statuses.bleed} раундов).`, "p");
@@ -5768,9 +5874,35 @@ function actInternal(b0: BattleState, a: PlayerAction, takeTurn: boolean): Battl
         const wasPoisoned = b.enemy.statuses.poison > 0;
         /* Ядовитая цепь: Усиление добавляет долю макс. ОЗ врага за ход; Продление — срок при повторе. */
         const chainTick = skOn(b, "venom_up") ? Math.round((b.enemy.maxHp * skv(b, "venom_up", "pct")) / 100) : 0;
-        applyEnemyStatus(b, "poison", techValue(ws, 3), skillDotTick("poison", b.p.level, b.enemy.maxHp) + chainTick);
+        applyEnemyStatus(b, "poison", toxinRounds(b, techValue(ws, 3)), skillDotTick("poison", b.p.level, b.enemy.maxHp) + chainTick);
         if (wasPoisoned && skOn(b, "venom_tech")) b.enemy.statuses.poison += skv(b, "venom_tech", "ext");
         push(b, `${b.enemy.def.name} отравлен на ${b.enemy.statuses.poison} раунда.`, "p");
+      } else if (eff === "deadly_cocktail") {
+        /* Смертельный коктейль (Мастер ядов, T4): яд на врага на 2 раунда. */
+        if (b.enemy.hp > 0) applyEnemyStatus(b, "poison", toxinRounds(b, 2), skillDotTick("poison", b.p.level, b.enemy.maxHp));
+      } else if (eff === "venom_fog") {
+        /* Ядовитый туман (Мастер ядов, T3): яд на 3 раунда и −10 брони врага до конца боя (решение пользователя). */
+        if (b.enemy.hp > 0) {
+          applyEnemyStatus(b, "poison", toxinRounds(b, 3), skillDotTick("poison", b.p.level, b.enemy.maxHp));
+          applyEnemyBreak(b, 10, 0, BATTLE_LONG_ROUNDS, "Ядовитый туман");
+        }
+      } else if (eff === "poison_knife") {
+        /* Отравленный кинжал (Лазутчик, T1): кинжал создаётся и бросается; яд на 2 раунда. */
+        addConjured(b, "throwing_knife");
+        throwKnife(b, 1);
+        if (b.enemy.hp > 0) applyEnemyStatus(b, "poison", itemRounds(b, 2, 2), scoutTick(b, dotBaseTick("poison", b.p.level)));
+      } else if (eff === "dagger_volley") {
+        /* Залп кинжалов (Лазутчик, T2): три броска подряд, каждый тратит кинжал. */
+        for (let k = 0; k < 3 && b.enemy.hp > 0 && battleItemAvailable(b, "throwing_knife"); k++) throwKnife(b, 1);
+      } else if (eff === "precise_throw") {
+        /* Точный бросок (Лазутчик, T3): бросок с двойным уроном. */
+        throwKnife(b, 2);
+      } else if (eff === "blade_storm") {
+        /* Град клинков (Лазутчик, T4): два кинжала создаются и бросаются. */
+        addConjured(b, "throwing_knife");
+        addConjured(b, "throwing_knife");
+        throwKnife(b, 1);
+        throwKnife(b, 1);
       } else if (eff === "guard") {
         b.p.guard = true;
         push(b, "Ответная стойка: ты в Защите до следующего хода.", "p");
@@ -6027,7 +6159,7 @@ function actInternal(b0: BattleState, a: PlayerAction, takeTurn: boolean): Battl
       const u = def.use;
       const req = consumableIntReq(def, b.p.intDiscount);
       if (b.p.stats.int < req) return err(`Для «${def.name}» нужен Интеллект ${req}.`);
-      const itemPower = consumablePowerWithGear(b, def);
+      const itemPower = consumablePowerWithGear(b, def) * scoutItemMult(b, def);
       const scrollMult = consumableDamageMult(b, def);
       if (u.type === "fear" && isImmuneTo(b.enemy.def.race, "fear")) {
         return err(`${b.enemy.def.name} не знает страха: флакон здесь бесполезен.`);
@@ -6055,7 +6187,7 @@ function actInternal(b0: BattleState, a: PlayerAction, takeTurn: boolean): Battl
         }
         case "seal_moves": {
           if (!bossResists(b)) {
-            b.enemy.statuses.sealMoves = Math.max(b.enemy.statuses.sealMoves, u.rounds ?? 2);
+            b.enemy.statuses.sealMoves = Math.max(b.enemy.statuses.sealMoves, itemRounds(b, u.rounds, 2));
             push(b, `${b.enemy.def.name} не применяет приёмы ${b.enemy.statuses.sealMoves} раунда.`, "p");
           }
           break;
@@ -6064,7 +6196,7 @@ function actInternal(b0: BattleState, a: PlayerAction, takeTurn: boolean): Battl
           const dmg = Math.round(itemPower * scrollMult);
           const dealt = elementalHit(b, dmg, ` [${def.name}]`, u.element ?? "fire");
           applyVamp(b, dealt, 0, "consumable", "phys");
-          if (b.enemy.hp > 0) applyEnemyStatus(b, "burn", u.rounds ?? 4, dotBaseTick("burn", b.p.level));
+          if (b.enemy.hp > 0) applyEnemyStatus(b, "burn", itemRounds(b, u.rounds, 4), scoutTick(b, dotBaseTick("burn", b.p.level)));
           break;
         }
         case "crystal_freeze": {
@@ -6072,7 +6204,7 @@ function actInternal(b0: BattleState, a: PlayerAction, takeTurn: boolean): Battl
           const dealt = elementalHit(b, dmg, ` [${def.name}]`, u.element ?? "ice");
           applyVamp(b, dealt, 0, "consumable", "phys");
           if (b.enemy.hp > 0) {
-            applyEnemyStatus(b, "chill", u.rounds ?? 3, dotBaseTick("chill", b.p.level));
+            applyEnemyStatus(b, "chill", itemRounds(b, u.rounds, 3), dotBaseTick("chill", b.p.level));
             if (!bossResists(b)) b.enemy.statuses.stunAp = Math.min(2, b.enemy.statuses.stunAp + 1);
           }
           break;
@@ -6081,7 +6213,7 @@ function actInternal(b0: BattleState, a: PlayerAction, takeTurn: boolean): Battl
           const dmg = Math.round(itemPower * scrollMult);
           const dealt = elementalHit(b, dmg, ` [${def.name}]`, u.element ?? "ice");
           applyVamp(b, dealt, 0, def.kind === "scroll" ? "scroll" : "consumable", def.kind === "scroll" ? "magic" : "phys");
-          const chill = def.kind === "scroll" ? magicDot(b, "chill", u.rounds ?? 3, dotBaseTick("chill", b.p.level)) : { rounds: u.rounds ?? 3, tick: dotBaseTick("chill", b.p.level) };
+          const chill = def.kind === "scroll" ? magicDot(b, "chill", itemRounds(b, u.rounds, 3), dotBaseTick("chill", b.p.level)) : { rounds: itemRounds(b, u.rounds, 3), tick: dotBaseTick("chill", b.p.level) };
           applyEnemyStatus(b, "chill", chill.rounds, chill.tick);
           push(b, `${b.enemy.def.name} обморожен: лечение −50% и периодический урон.`, "p");
           break;
@@ -6109,12 +6241,12 @@ function actInternal(b0: BattleState, a: PlayerAction, takeTurn: boolean): Battl
           for (const k of u.effects ?? []) clearHeroEffect(b, k);
           if (u.resist) {
             for (const k of u.effects ?? []) {
-              b.p.statuses.resistFx = { ...(b.p.statuses.resistFx ?? {}), [k]: { chance: u.resist, rounds: u.rounds ?? 1 } };
+              b.p.statuses.resistFx = { ...(b.p.statuses.resistFx ?? {}), [k]: { chance: u.resist, rounds: itemRounds(b, u.rounds, 1) } };
             }
           }
           if (healed > 0) flash(b, "p", "heal", healed);
           const what = u.cleanseAll ? "все негативные эффекты сняты" : `снято: ${(u.effects ?? []).map((k) => IMMUNITY_NAMES[k]).join(", ")}`;
-          const resistNote = u.resist ? ` На ${u.rounds ?? 1} раунд: ${Math.round(u.resist * 100)}% сопротивления.` : "";
+          const resistNote = u.resist ? ` На ${itemRounds(b, u.rounds, 1)} раунд: ${Math.round(u.resist * 100)}% сопротивления.` : "";
           push(b, `${def.name}: ${what}${healed > 0 ? `, +${healed} здоровья` : ""}.${resistNote}`, "p");
           break;
         }
@@ -6130,7 +6262,7 @@ function actInternal(b0: BattleState, a: PlayerAction, takeTurn: boolean): Battl
           break;
         }
         case "rage": {
-          b.p.statuses.rage = statusRounds(b, u.rounds ?? 5);
+          b.p.statuses.rage = statusRounds(b, itemRounds(b, u.rounds, 5));
           b.p.statuses.rageStep = u.rageStep ?? 10;
           push(b, `${def.name}: ярость на ${b.p.statuses.rage} раунда, +${b.p.statuses.rageStep}% урона за каждые 10% недостающего ОЗ.`, "p");
           break;
@@ -6154,7 +6286,7 @@ function actInternal(b0: BattleState, a: PlayerAction, takeTurn: boolean): Battl
           if (isImmuneTo(b.enemy.def.race, "poison")) {
             push(b, `${b.enemy.def.name} (${MONSTER_RACE_META[b.enemy.def.race].name.toLowerCase()}) невосприимчив к яду!`, "sys");
           } else if (b.enemy.hp > 0) {
-            applyEnemyStatus(b, "poison", u.rounds ?? 3, dotBaseTick("poison", b.p.level));
+            applyEnemyStatus(b, "poison", itemRounds(b, u.rounds, 3), scoutTick(b, dotBaseTick("poison", b.p.level)));
             push(b, `${b.enemy.def.name} отравлен на ${b.enemy.statuses.poison} раунда.`, "p");
           }
           break;
@@ -6169,7 +6301,7 @@ function actInternal(b0: BattleState, a: PlayerAction, takeTurn: boolean): Battl
           break;
         }
         case "smoke": {
-          b.p.statuses.smoke = Math.max(b.p.statuses.smoke, u.rounds ?? 2);
+          b.p.statuses.smoke = Math.max(b.p.statuses.smoke, itemRounds(b, u.rounds, 2));
           flash(b, "p", "guard", 0);
           push(b, `${def.name}: следующие ${b.p.statuses.smoke} атаки противника пройдут мимо тебя.`, "p");
           break;
@@ -6181,31 +6313,31 @@ function actInternal(b0: BattleState, a: PlayerAction, takeTurn: boolean): Battl
           break;
         }
         case "fear": {
-          applyEnemyStatus(b, "fear", u.rounds ?? 2);
+          applyEnemyStatus(b, "fear", itemRounds(b, u.rounds, 2));
           push(b, `${b.enemy.def.name} в ужасе: автоматически держит защиту ${b.enemy.statuses.fear} хода.`, "p");
           break;
         }
         case "stone": {
-          b.p.statuses.stone = statusRounds(b, u.rounds ?? 3);
+          b.p.statuses.stone = statusRounds(b, itemRounds(b, u.rounds, 3));
           b.p.statuses.stonePct = u.power ?? 0.3;
           push(b, `${def.name}: входящий урон −${Math.round((u.power ?? 0.3) * 100)}% на ${b.p.statuses.stone} раунда.`, "p");
           break;
         }
         case "terror": {
-          b.enemy.forceGuard = u.rounds ?? 2;
+          b.enemy.forceGuard = itemRounds(b, u.rounds, 2);
           push(b, `${b.enemy.def.name} охвачен ужасом: держит защиту ${b.enemy.forceGuard} хода.`, "p");
           break;
         }
         case "stun_enemy": {
           if (!bossResists(b)) {
-            b.enemy.statuses.stunAp = Math.min(4, b.enemy.statuses.stunAp + (u.rounds ?? 1));
-            push(b, `${b.enemy.def.name} теряет ${u.rounds ?? 1} ход в следующем раунде.`, "p");
+            b.enemy.statuses.stunAp = Math.min(4, b.enemy.statuses.stunAp + (itemRounds(b, u.rounds, 1)));
+            push(b, `${b.enemy.def.name} теряет ${itemRounds(b, u.rounds, 1)} ход в следующем раунде.`, "p");
           }
           break;
         }
         case "resist": {
           const fx = u.effects ?? [];
-          const rounds = u.rounds ?? 1;
+          const rounds = itemRounds(b, u.rounds, 1);
           for (const k of fx) {
             b.p.statuses.resistFx = { ...(b.p.statuses.resistFx ?? {}), [k]: { chance: u.resist ?? 0, rounds } };
           }
@@ -6214,13 +6346,13 @@ function actInternal(b0: BattleState, a: PlayerAction, takeTurn: boolean): Battl
         }
         case "vamp": {
           const kind = u.vampKind === "magic" ? "magic_vamp" : "vamp";
-          const rounds = statusRounds(b, u.rounds ?? 3);
+          const rounds = statusRounds(b, itemRounds(b, u.rounds, 3));
           b.p.statuses.buffs = { ...(b.p.statuses.buffs ?? {}), [kind]: { value: (u.power ?? 0) / 100, rounds } };
           push(b, `${def.name}: ${u.power}% ${kind === "magic_vamp" ? "магического урона" : "урона оружием"} возвращается здоровьем на ${rounds} раунда.`, "p");
           break;
         }
         case "sure_hit": {
-          const rounds = statusRounds(b, u.rounds ?? 1);
+          const rounds = statusRounds(b, itemRounds(b, u.rounds, 1));
           b.p.statuses.buffs = { ...(b.p.statuses.buffs ?? {}), sure_hit: { value: 1, rounds } };
           push(b, `${def.name}: атака героя не промахивается на ход.`, "p");
           break;
@@ -6262,7 +6394,7 @@ function actInternal(b0: BattleState, a: PlayerAction, takeTurn: boolean): Battl
           const dmg = Math.round(itemPower);
           const dealt = hitEnemy(b, dmg, "phys", ` [${def.name}]`);
           applyVamp(b, dealt, 0, "consumable", "phys");
-          applyEnemyStatus(b, "bleed", u.rounds ?? 3, dotBaseTick("bleed", b.p.level));
+          applyEnemyStatus(b, "bleed", itemRounds(b, u.rounds, 3), dotBaseTick("bleed", b.p.level));
           push(b, `${b.enemy.def.name} истекает кровью (${b.enemy.statuses.bleed} раундов).`, "p");
           break;
         }
@@ -6270,7 +6402,7 @@ function actInternal(b0: BattleState, a: PlayerAction, takeTurn: boolean): Battl
           const dmg = Math.round(itemPower);
           const dealt = hitEnemy(b, dmg, "magic", ` [${def.name}]`);
           applyVamp(b, dealt, 0, "consumable", "phys");
-          applyEnemyStatus(b, "blight", u.rounds ?? 3, dotBaseTick("blight", b.p.level));
+          applyEnemyStatus(b, "blight", itemRounds(b, u.rounds, 3), dotBaseTick("blight", b.p.level));
           push(b, `Порча сковывает ${b.enemy.def.name}: урон −20% и потеря ОЗ за его ход.`, "p");
           break;
         }
@@ -6281,7 +6413,7 @@ function actInternal(b0: BattleState, a: PlayerAction, takeTurn: boolean): Battl
             applyVamp(b, dealt, 0, def.kind === "scroll" ? "scroll" : "consumable", "magic");
           }
           if (bossResists(b)) break;
-          const rounds = u.rounds ?? 2;
+          const rounds = itemRounds(b, u.rounds, 2);
           applyDepletion(b);
           push(b, `${def.name}: истощение ${b.enemy.def.name} на ${rounds} хода — эффекты гаснут.`, "p");
           break;
@@ -6290,7 +6422,7 @@ function actInternal(b0: BattleState, a: PlayerAction, takeTurn: boolean): Battl
           const dmg = Math.round(itemPower);
           const dealt = hitEnemy(b, dmg, "magic", ` [${def.name}]`);
           applyVamp(b, dealt, 0, "consumable", "phys");
-          applyEnemyStatus(b, "wither", u.rounds ?? 3);
+          applyEnemyStatus(b, "wither", itemRounds(b, u.rounds, 3));
           push(b, `Увядание: любое лечение ${b.enemy.def.name} переходит в магический урон.`, "p");
           break;
         }

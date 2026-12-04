@@ -149,10 +149,22 @@ test("weapon techniques section lists every technique and epic skill", () => {
     "Кувалда",
     "Стена",
     "Метеор",
+    "Ядовитый удар",
+    "Кислотный плевок",
+    "Ядовитый туман",
+    "Смертельный коктейль",
+    "Удар из тени",
+    "Прицельный удар",
+    "Затаённый выпад",
+    "Казнь во тьме",
+    "Отравленный кинжал",
+    "Залп кинжалов",
+    "Точный бросок",
+    "Град клинков",
   ]) {
     assert.ok(section.includes(name), `missing technique ${name}`);
   }
-  assert.match(section, /Всего приёмов оружия<b[^>]*> 75</);
+  assert.match(section, /Всего приёмов оружия<b[^>]*> 87</);
   for (const name of ["Огненный шар", "Кровавое копьё", "Эгида пепла", "Теневой росчерк", "Дыхание склепа"]) {
     assert.ok(section.includes(name), `missing epic skill ${name}`);
   }

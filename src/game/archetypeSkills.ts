@@ -112,32 +112,6 @@ function buildBranch(init: BranchInit): SkillBranchDef {
 }
 
 const BRANCH_INITS: BranchInit[] = [
-  // ── Ассасин: стилет ──
-  {
-    id: "mark", archetype: "assassin", name: "Чутьё",
-    desc: "Криты копят чутьё, метка смерти тратит его.",
-    passive: { name: "Чутьё", desc: "Каждый критический удар даёт стак (максимум {max}). Каждый стак +2% шанса крита.", values: { max: [3, 4, 5] } },
-    tech: { name: "Метка смерти", technique: "death_mark", desc: "Урон оружия + 2,2×ЛОВ. Тратит все стаки чутья: +4% урона за стак." },
-    up: { name: "Долгая метка", desc: "Крит гарантирован {rounds} раундов (вместо 2).", values: { rounds: [3, 4, 5] } },
-    fx: { name: "Эхо метки", desc: "После окончания метки первый крит по врагу с шансом {chance}% срабатывает ещё раз.", values: { chance: [25, 40, 60] } },
-  },
-  {
-    id: "rush", archetype: "assassin", name: "Разгон",
-    desc: "Атака подряд разгоняет первый удар хода.",
-    passive: { name: "Разгон", desc: "Если в прошлом ходу ты атаковал, первый удар в этом ходу +{bonus}% урона.", values: { bonus: [10, 15, 20] } },
-    tech: { name: "Парные клыки", technique: "twin_fangs", desc: "Два удара подряд. Оба удара получают бонус Разгона, если он активен." },
-    up: { name: "Второй удар", desc: "Второй удар +{bonus}% урона.", values: { bonus: [20, 30, 40] } },
-    fx: { name: "Рваные клыки", desc: "Каждый удар накладывает кровотечение на {rounds} раунд(ов).", values: { rounds: [1, 2, 3] } },
-  },
-  {
-    id: "quiet", archetype: "assassin", name: "Тихий шаг",
-    desc: "Начало боя за тобой не угнаться, удар открытия открывает бой.",
-    passive: { name: "Тихий шаг", desc: "В первые 2 раунда враг промахивается по тебе с шансом {miss}%.", values: { miss: [10, 15, 20] } },
-    tech: { name: "Удар открытия", technique: "opening_strike", desc: "Урон оружия + 2,4×ЛОВ; в окне открытия урон удваивается. Если враг промахнулся по тебе, следующий удар критует." },
-    up: { name: "Долгое открытие", desc: "Окно открытия — первые {rounds} раунда(ов) (вместо 2).", values: { rounds: [3, 4, 5] } },
-    fx: { name: "Слабое место", desc: "Враг получает +{pct}% урона от всех ударов на 2 раунда.", values: { pct: [5, 10, 15] } },
-  },
-
   // ── Дуэлянт: кусарикама ──
   {
     id: "shade", archetype: "duelist", name: "Тень на ране",
@@ -504,7 +478,125 @@ const COMBO_BRANCH: SkillBranchDef = {
   nodes: COMBO_NODES,
 };
 
-export const SKILL_BRANCHES: SkillBranchDef[] = [...BRANCH_INITS.map(buildBranch), BLOOD_BRANCH, BERSERK_BRANCH, GIANT_BRANCH, NATURE_BRANCH, WALL_BRANCH, LIGHT_BRANCH, COMBO_BRANCH];
+/**
+ * Ассасин (ЛОВ): три ветки по 13 узлов, раскладка как у «Кровавого пути» и «Бастиона».
+ * Мастер ядов — яд и кислота, уклонения отравляют врага, магический вампиризм.
+ * Скрытый убийца — криты; ход с комбо и нулевой выносливостью возвращает выносливость в следующем ходу.
+ * Лазутчик — расходники сильнее и дольше; атаки с шансом дают метательный кинжал.
+ * Ранги: вход ветки — макс. 3, глубже — 2, сходимость и P7 — 1; приёмы — 1.
+ */
+const TOXIN_NODES: SkillNodeDef[] = [
+  { id: "toxin_p1", branch: "toxin", archetype: "assassin", kind: "passive", maxRank: 3, requires: null, name: "Ядовитый клинок",
+    desc: "Тики яда на враге +{pct}%.", values: { pct: [10, 15, 20] } },
+  { id: "toxin_p2", branch: "toxin", archetype: "assassin", kind: "passive", maxRank: 3, requires: null, name: "Едкая кислота",
+    desc: "Урон кислотой +{pct}%: кислотные флаконы и кислотные приёмы.", values: { pct: [10, 15, 20] } },
+  { id: "toxin_p5", branch: "toxin", archetype: "assassin", kind: "passive", maxRank: 3, requires: null, name: "Ядовитый уворот",
+    desc: "Уклонение накладывает яд на врага на 2 раунда с шансом {chance}%.", values: { chance: [20, 30, 40] } },
+  { id: "toxin_n1", branch: "toxin", archetype: "assassin", kind: "passive", maxRank: 2, requires: "toxin_p1", name: "Глубокий яд",
+    desc: "Яд держится на +{rounds} раунд(а) дольше; кислотный ожог тоже.", values: { rounds: [1, 2, 2] } },
+  { id: "toxin_p3", branch: "toxin", archetype: "assassin", kind: "passive", maxRank: 2, requires: "toxin_p1", name: "Отравленная рана",
+    desc: "Обычная атака по отравленному врагу: +{pct}% урона.", values: { pct: [10, 15, 15] } },
+  { id: "toxin_n2", branch: "toxin", archetype: "assassin", kind: "passive", maxRank: 2, requires: "toxin_p2", name: "Кислотный ожог",
+    desc: "Кислотный удар снижает броню врага на {armor} на 2 раунда.", values: { armor: [1, 2, 2] } },
+  { id: "toxin_p4", branch: "toxin", archetype: "assassin", kind: "passive", maxRank: 2, requires: "toxin_p2", name: "Магический вампиризм",
+    desc: "Магический урон, включая тики яда, возвращает {pct}% нанесённого в ОЗ.", values: { pct: [5, 10, 10] } },
+  { id: "toxin_p6", branch: "toxin", archetype: "assassin", kind: "passive", maxRank: 2, requires: "toxin_p5", name: "Ядовитое уклонение",
+    desc: "Яд от уклонения сильнее: тик +{pct}%.", values: { pct: [25, 50, 50] } },
+  { id: "toxin_t1", branch: "toxin", archetype: "assassin", kind: "technique", maxRank: 1, requires: "toxin_p3", name: "Ядовитый удар",
+    desc: "Удар оружием и яд на врага на 3 раунда.", technique: "toxic_strike", values: {} },
+  { id: "toxin_t2", branch: "toxin", archetype: "assassin", kind: "technique", maxRank: 1, requires: "toxin_p4", name: "Кислотный плевок",
+    desc: "Магический удар кислотой; часть урона возвращает ОЗ по «Магическому вампиризму».", technique: "acid_spit", values: {} },
+  { id: "toxin_t3", branch: "toxin", archetype: "assassin", kind: "technique", maxRank: 1, requires: "toxin_p6", name: "Ядовитый туман",
+    desc: "Без удара. Яд на врага на 3 раунда и −10 брони врага до конца боя.", technique: "venom_fog", values: {} },
+  { id: "toxin_t4", branch: "toxin", archetype: "assassin", kind: "technique", maxRank: 1, requires: null, requiresAll: ["toxin_t1", "toxin_t2", "toxin_t3"], name: "Смертельный коктейль",
+    desc: "Урон кислотой, половина магическая. Яд на врага на 2 раунда.", technique: "deadly_cocktail", values: {} },
+  { id: "toxin_p7", branch: "toxin", archetype: "assassin", kind: "passive", maxRank: 1, requires: "toxin_t4", name: "Токсичный клинок",
+    desc: "«Смертельный удар» накладывает яд на врага на 3 раунда.", values: {} },
+];
+
+const UNSEEN_NODES: SkillNodeDef[] = [
+  { id: "unseen_p1", branch: "unseen", archetype: "assassin", kind: "passive", maxRank: 3, requires: null, name: "Острый глаз",
+    desc: "Шанс крита +{pct}%.", values: { pct: [4, 6, 8] } },
+  { id: "unseen_p2", branch: "unseen", archetype: "assassin", kind: "passive", maxRank: 3, requires: null, name: "Меткий удар",
+    desc: "Урон критического удара +{pct}%.", values: { pct: [15, 25, 35] } },
+  { id: "unseen_p5", branch: "unseen", archetype: "assassin", kind: "passive", maxRank: 3, requires: null, name: "Второе дыхание тьмы",
+    desc: "Если ход закончен с выносливостью 0 и в ходу было комбо из двух и более разных действий, в следующем ходу восстанавливается {pct}% макс. выносливости.", values: { pct: [30, 40, 50] } },
+  { id: "unseen_n1", branch: "unseen", archetype: "assassin", kind: "passive", maxRank: 2, requires: "unseen_p1", name: "Слабое место",
+    desc: "Крит накладывает на врага «Слабое место»: весь урон по нему +{pct}% на 2 раунда.", values: { pct: [5, 10, 10] } },
+  { id: "unseen_p3", branch: "unseen", archetype: "assassin", kind: "passive", maxRank: 2, requires: "unseen_p1", name: "Шквал критов",
+    desc: "После крита шанс крита следующего удара +{pct}%.", values: { pct: [10, 20, 20] } },
+  { id: "unseen_n2", branch: "unseen", archetype: "assassin", kind: "passive", maxRank: 2, requires: "unseen_p2", name: "Добивание",
+    desc: "При ОЗ врага ниже 30% шанс крита +{pct}%.", values: { pct: [10, 20, 20] } },
+  { id: "unseen_p4", branch: "unseen", archetype: "assassin", kind: "passive", maxRank: 2, requires: "unseen_p2", name: "Холодная сталь",
+    desc: "Крит возвращает {stamina} выносливости.", values: { stamina: [5, 10, 10] } },
+  { id: "unseen_p6", branch: "unseen", archetype: "assassin", kind: "passive", maxRank: 2, requires: "unseen_p5", name: "Затаённая сила",
+    desc: "Первый крит после «Второго дыхания тьмы» сильнее на {pct}%.", values: { pct: [20, 40, 40] } },
+  { id: "unseen_t1", branch: "unseen", archetype: "assassin", kind: "technique", maxRank: 1, requires: "unseen_p3", name: "Удар из тени",
+    desc: "Гарантированный крит; урон оружия + ЛОВ.", technique: "shadow_strike", values: {} },
+  { id: "unseen_t2", branch: "unseen", archetype: "assassin", kind: "technique", maxRank: 1, requires: "unseen_p4", name: "Прицельный удар",
+    desc: "Урон оружия + 2×ЛОВ; крит по обычному шансу.", technique: "precise_strike", values: {} },
+  { id: "unseen_t3", branch: "unseen", archetype: "assassin", kind: "technique", maxRank: 1, requires: "unseen_p6", name: "Затаённый выпад",
+    desc: "Урон оружия + 2×ЛОВ; при комбо из трёх разных действий урон удваивается.", technique: "veiled_lunge", values: {} },
+  { id: "unseen_t4", branch: "unseen", archetype: "assassin", kind: "technique", maxRank: 1, requires: null, requiresAll: ["unseen_t1", "unseen_t2", "unseen_t3"], name: "Казнь во тьме",
+    desc: "Гарантированный крит; при ОЗ врага ниже 50% второй удар тоже гарантированный крит.", technique: "execution_dark", values: {} },
+  { id: "unseen_p7", branch: "unseen", archetype: "assassin", kind: "passive", maxRank: 1, requires: "unseen_t4", name: "Охота во тьме",
+    desc: "«Смертельный удар» восстанавливает 20% макс. выносливости.", values: {} },
+];
+
+const SCOUT_NODES: SkillNodeDef[] = [
+  { id: "scout_p1", branch: "scout", archetype: "assassin", kind: "passive", maxRank: 3, requires: null, name: "Снаряжение",
+    desc: "Урон расходников +{pct}%: броски, яды, взрывы, кислота.", values: { pct: [10, 15, 20] } },
+  { id: "scout_p2", branch: "scout", archetype: "assassin", kind: "passive", maxRank: 3, requires: null, name: "Долгий эффект",
+    desc: "Эффекты расходников держатся на +{rounds} раунд(а) дольше.", values: { rounds: [1, 2, 3] } },
+  { id: "scout_p5", branch: "scout", archetype: "assassin", kind: "passive", maxRank: 3, requires: null, name: "Бросок с плеча",
+    desc: "Атака с шансом {chance}% создаёт в бою метательный кинжал.", values: { chance: [10, 20, 30] } },
+  { id: "scout_n1", branch: "scout", archetype: "assassin", kind: "passive", maxRank: 2, requires: "scout_p1", name: "Крепкий клинок",
+    desc: "Урон метательного кинжала +{pct}%.", values: { pct: [10, 20, 20] } },
+  { id: "scout_p3", branch: "scout", archetype: "assassin", kind: "passive", maxRank: 2, requires: "scout_p1", name: "Быстрая рука",
+    desc: "Расходник из рюкзака тратит на {pct}% выносливости меньше.", values: { pct: [10, 20, 20] } },
+  { id: "scout_n2", branch: "scout", archetype: "assassin", kind: "passive", maxRank: 2, requires: "scout_p2", name: "Усиленный яд",
+    desc: "Тики яда и горения от расходников +{pct}%.", values: { pct: [5, 10, 10] } },
+  { id: "scout_p4", branch: "scout", archetype: "assassin", kind: "passive", maxRank: 2, requires: "scout_p2", name: "Запасливость",
+    desc: "В начале боя появляется метательных кинжалов: {count}.", values: { count: [1, 2, 2] } },
+  { id: "scout_p6", branch: "scout", archetype: "assassin", kind: "passive", maxRank: 2, requires: "scout_p5", name: "Мастер бросков",
+    desc: "Метательные расходники +{pct}% урона.", values: { pct: [15, 25, 25] } },
+  { id: "scout_t1", branch: "scout", archetype: "assassin", kind: "technique", maxRank: 1, requires: "scout_p3", name: "Отравленный кинжал",
+    desc: "Бросает метательный кинжал: урон и яд на врага на 2 раунда.", technique: "poison_knife", values: {} },
+  { id: "scout_t2", branch: "scout", archetype: "assassin", kind: "technique", maxRank: 1, requires: "scout_p4", name: "Залп кинжалов",
+    desc: "Три броска метательными кинжалами подряд; каждый тратит кинжал.", technique: "dagger_volley", values: {} },
+  { id: "scout_t3", branch: "scout", archetype: "assassin", kind: "technique", maxRank: 1, requires: "scout_p6", name: "Точный бросок",
+    desc: "Бросок метательного кинжала с двойным уроном.", technique: "precise_throw", values: {} },
+  { id: "scout_t4", branch: "scout", archetype: "assassin", kind: "technique", maxRank: 1, requires: null, requiresAll: ["scout_t1", "scout_t2", "scout_t3"], name: "Град клинков",
+    desc: "Создаёт два метательных кинжала и бросает оба.", technique: "blade_storm", values: {} },
+  { id: "scout_p7", branch: "scout", archetype: "assassin", kind: "passive", maxRank: 1, requires: "scout_t4", name: "Тайник ассасина",
+    desc: "«Смертельный удар» создаёт метательный кинжал; расходники в этом ходу +25% урона.", values: {} },
+];
+
+const TOXIN_BRANCH: SkillBranchDef = {
+  id: "toxin",
+  archetype: "assassin",
+  name: "Мастер ядов",
+  desc: "Яд и кислота сильнее, уклонения отравляют врага, магический вампиризм. Три под-ветки сходятся в «Смертельном коктейле».",
+  nodes: TOXIN_NODES,
+};
+
+const UNSEEN_BRANCH: SkillBranchDef = {
+  id: "unseen",
+  archetype: "assassin",
+  name: "Скрытый убийца",
+  desc: "Криты: шанс, урон и цепочки. Ход с комбо и нулевой выносливостью возвращает выносливость в следующем ходу. Три под-ветки сходятся в «Казни во тьме».",
+  nodes: UNSEEN_NODES,
+};
+
+const SCOUT_BRANCH: SkillBranchDef = {
+  id: "scout",
+  archetype: "assassin",
+  name: "Лазутчик",
+  desc: "Расходники сильнее и дольше; атаки с шансом создают метательный кинжал. Три под-ветки сходятся в «Граде клинков».",
+  nodes: SCOUT_NODES,
+};
+
+export const SKILL_BRANCHES: SkillBranchDef[] = [...BRANCH_INITS.map(buildBranch), BLOOD_BRANCH, BERSERK_BRANCH, GIANT_BRANCH, NATURE_BRANCH, WALL_BRANCH, LIGHT_BRANCH, COMBO_BRANCH, TOXIN_BRANCH, UNSEEN_BRANCH, SCOUT_BRANCH];
 
 export const SKILL_NODES: SkillNodeDef[] = SKILL_BRANCHES.flatMap((b) => b.nodes);
 

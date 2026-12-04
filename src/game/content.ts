@@ -657,6 +657,9 @@ export interface WeaponSkillDef {
     | "blood_oath" | "blood_veil" | "pact_call" | "wall_shed" | "wall_unbreak"
     | "light_advance" | "sunlight_enemy" | "sunlight_self" | "sacred_judgment"
     | "combo_link" | "combo_double" | "combo_triple" | "combo_storm"
+    | "toxic_strike" | "acid_spit" | "venom_fog" | "deadly_cocktail"
+    | "shadow_strike" | "precise_strike" | "veiled_lunge" | "execution_dark"
+    | "poison_knife" | "dagger_volley" | "precise_throw" | "blade_storm"
     | TechniqueEffect;
   desc: string;
   /** Приём магический: урон считается магическим (посох и волшебная палочка). */
@@ -1358,6 +1361,18 @@ const ARCHETYPE_TECHNIQUES: WeaponSkillDef[] = [
   { id: "combo_triple", name: "Тройная связка", intReq: 5, cooldown: 4, scaleStat: "str", scaleMult: 2.4, effect: "combo_triple", desc: "Три удара разных видов: удар, приём и особое — отдельные типы в комбо." },
   { id: "combo_storm", name: "Ураган связок", intReq: 5, cooldown: 4, scaleStat: "str", scaleMult: 3.0, effect: "combo_storm", desc: "Четыре удара разных видов: удар, приём, особое и защита — отдельные типы в комбо." },
   { id: "wall_unbreak", name: "Неприступная стена", intReq: 4, cooldown: 3, scaleStat: "str", scaleMult: 1.0, effect: "wall_unbreak", desc: "Урон оружия и Защита; барьер, равный броне, пока он не поглотит урон." },
+  { id: "toxic_strike", name: "Ядовитый удар", intReq: 3, cooldown: 3, scaleStat: "agi", scaleMult: 1.6, effect: "poison", desc: "Урон оружия + 1.6×ЛОВ и яд на врага на 3 раунда." },
+  { id: "acid_spit", name: "Кислотный плевок", intReq: 4, cooldown: 3, scaleStat: "agi", scaleMult: 2.0, effect: "acid_spit", magic: true, desc: "Магический удар кислотой: урон оружия + 2.0×ЛОВ магией. Часть урона возвращает ОЗ по «Магическому вампиризму»." },
+  { id: "venom_fog", name: "Ядовитый туман", intReq: 4, cooldown: 3, scaleStat: "agi", scaleMult: 1.0, effect: "venom_fog", desc: "Без удара. Яд на врага на 3 раунда и −10 брони врага до конца боя." },
+  { id: "deadly_cocktail", name: "Смертельный коктейль", intReq: 5, cooldown: 4, scaleStat: "agi", scaleMult: 2.4, effect: "deadly_cocktail", desc: "Урон оружия + 2.4×ЛОВ кислотой: половина магическая. Яд на врага на 2 раунда." },
+  { id: "shadow_strike", name: "Удар из тени", intReq: 3, cooldown: 3, scaleStat: "agi", scaleMult: 1.0, effect: "shadow_strike", desc: "Гарантированный крит; урон оружия + ЛОВ." },
+  { id: "precise_strike", name: "Прицельный удар", intReq: 4, cooldown: 3, scaleStat: "agi", scaleMult: 2.0, effect: "precise_strike", desc: "Урон оружия + 2×ЛОВ; крит по обычному шансу." },
+  { id: "veiled_lunge", name: "Затаённый выпад", intReq: 4, cooldown: 3, scaleStat: "agi", scaleMult: 2.0, effect: "veiled_lunge", desc: "Урон оружия + 2×ЛОВ; при комбо из трёх разных действий урон удваивается." },
+  { id: "execution_dark", name: "Казнь во тьме", intReq: 5, cooldown: 4, scaleStat: "agi", scaleMult: 2.4, effect: "execution_dark", desc: "Гарантированный крит; при ОЗ врага ниже 50% второй удар тоже гарантированный крит." },
+  { id: "poison_knife", name: "Отравленный кинжал", intReq: 3, cooldown: 3, scaleStat: "agi", scaleMult: 1.0, effect: "poison_knife", desc: "Бросает метательный кинжал (урон расходника) и накладывает яд на 2 раунда." },
+  { id: "dagger_volley", name: "Залп кинжалов", intReq: 4, cooldown: 3, scaleStat: "agi", scaleMult: 1.0, effect: "dagger_volley", desc: "Три броска метательными кинжалами подряд; каждый тратит кинжал из сумки или созданный в бою." },
+  { id: "precise_throw", name: "Точный бросок", intReq: 4, cooldown: 3, scaleStat: "agi", scaleMult: 1.0, effect: "precise_throw", desc: "Бросок метательного кинжала с двойным уроном." },
+  { id: "blade_storm", name: "Град клинков", intReq: 5, cooldown: 4, scaleStat: "agi", scaleMult: 1.0, effect: "blade_storm", desc: "Создаёт два метательных кинжала и бросает оба." },
   { id: "bulwark_verdict", name: "Приговор лат", intReq: 4, cooldown: 2, scaleStat: "str", scaleMult: 2.2, effect: "armor_damage", desc: "Урон оружия + 2.2×СИЛ и +75% брони к урону." },
   { id: "rage_sweep", name: "Яростный размах", intReq: 4, cooldown: 3, scaleStat: "str", scaleMult: 2.4, effect: "double_attack", desc: "Два обычных удара подряд без дополнительного бонуса; каждый отдельно бросает крит, оглушение и эффекты от удара. Тратит все стаки Озлобления: +4% урона за стак." },
   { id: "skull_split", name: "Раскол черепа", intReq: 5, cooldown: 3, scaleStat: "str", scaleMult: 3.2, effect: "enemy_missing", desc: "Урон оружия + 3.2×СИЛ; за каждые 10% недостающего здоровья врага +6% урона (до 60%; «Предел раскола» поднимает потолок)." },
@@ -1422,7 +1437,7 @@ export const TECHNIQUE_POOL: Record<string, string[]> = {
   abyss: ["void_reap", "pact_drain", "soul_reprise", "blood_veil"],
   bulwark_mace: ["bulwark_answer", "bulwark_wall", "bulwark_verdict", "wall_shed", "wall_unbreak", "light_advance", "sunlight_enemy", "sunlight_self", "sacred_judgment", "combo_link", "combo_double", "combo_triple", "combo_storm"],
   barbarian_greataxe: ["rage_sweep", "skull_split", "berserk_vortex", "berserk_guard", "giant_strike", "giant_heavy", "giant_stone", "giant_weight", "nature_strike", "nature_blast", "nature_cover", "nature_awaken"],
-  assassin_stiletto: ["death_mark", "twin_fangs", "opening_strike"],
+  assassin_stiletto: ["death_mark", "twin_fangs", "opening_strike", "toxic_strike", "acid_spit", "venom_fog", "deadly_cocktail", "shadow_strike", "precise_strike", "veiled_lunge", "execution_dark", "poison_knife", "dagger_volley", "precise_throw", "blade_storm"],
   duelist_kusarigama: ["shadow_snare", "venom_chain", "empty_step"],
   warlock_scepter: ["pact_drain", "curse_brand", "soul_reprise", "blood_oath", "pact_call"],
   archmage_censer: ["word_creation", "warding_word", "scroll_tempest"],
