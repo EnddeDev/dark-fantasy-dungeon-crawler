@@ -18,7 +18,7 @@ const skills = bundle("src/game/archetypeSkills.ts", "archetypeSkills");
 const content = bundle("src/game/content.ts", "content");
 const progression = bundle("src/game/progression.ts", "progression");
 /* Ветки «Кровавый путь» и варвара (13 узлов, другая структура) проверяются отдельно. */
-const BIG_BRANCHES = new Set(["blood", "berserk", "giant", "nature", "wall", "light", "fighter", "toxin", "unseen", "scout", "hunter", "artist", "duel_master"]);
+const BIG_BRANCHES = new Set(["blood", "berserk", "giant", "nature", "wall", "light", "fighter", "toxin", "unseen", "scout", "hunter", "artist", "duel_master", "element", "scholar", "forbidden"]);
 const archetypes = bundle("src/game/archetypes.ts", "archetypes");
 const battle = bundle("src/game/battle.ts", "battle");
 const save = bundle("server/save.ts", "save");
@@ -61,15 +61,16 @@ test("очки характеристик не растут после 10 уро
 });
 
 test("дерево: шесть архетипов; обычные ветки по четыре узла; большие ветки проверяются отдельно", () => {
-  assert.equal(skills.SKILL_NODES.length, 190);
-  assert.equal(new Set(skills.SKILL_NODES.map((n) => n.id)).size, 190, "id узлов уникальны");
+  assert.equal(skills.SKILL_NODES.length, 217);
+  assert.equal(new Set(skills.SKILL_NODES.map((n) => n.id)).size, 217, "id узлов уникальны");
   for (const arch of archetypes.ARCHETYPE_ORDER) {
     const branches = skills.skillBranchesOf(arch).filter((b) => !BIG_BRANCHES.has(b.id));
     /* У колдуна две обычные ветки: «Запас крови» убран, «Кровавый путь» — отдельная ветка.
      * Варвар: три ветки по 13 узлов («Берсерк», «Великан», «Природная ярость») проверяются в berserk.test.cjs. */
     /* Бастион: «Ответ» и «Приговор» удалены; «Стена» и «Священный свет» — большие ветки (проверяются в bulwark.test.cjs).
-     * Ассасин: три ветки по 13 узлов (проверяются в assassin.test.cjs). Дуэлянт: три ветки по 13 узлов (duelistTrees.test.cjs). */
-    assert.equal(branches.length, arch === "warlock" ? 2 : arch === "barbarian" || arch === "bulwark" || arch === "assassin" || arch === "duelist" ? 0 : 3, `архетип ${arch}: ветки`);
+     * Ассасин: три ветки по 13 узлов (проверяются в assassin.test.cjs). Дуэлянт: три ветки по 13 узлов (duelistTrees.test.cjs).
+     * Архимаг: три ветки по 13 узлов («Стихийный», «Ученый», «Запретный») — в archmageArchetype.test.cjs. */
+    assert.equal(branches.length, arch === "warlock" ? 2 : arch === "barbarian" || arch === "bulwark" || arch === "assassin" || arch === "duelist" || arch === "archmage" ? 0 : 3, `архетип ${arch}: ветки`);
     for (const br of branches) {
       assert.deepEqual(br.nodes.map((n) => n.kind), ["passive", "technique", "upgrade", "effect"], br.id);
       const [passive, tech, up, fx] = br.nodes;
@@ -146,7 +147,7 @@ test("Берсерк: сходимость — T4 открывается, тол
 
 test("каждый приём дерева — существующая техника оружия", () => {
   const techniques = skills.SKILL_NODES.filter((n) => n.technique).map((n) => n.technique);
-  assert.equal(techniques.length, 58, "приёмы дерева: колдун «Кровавый путь», варвар (3 ветки), бастион «Стена» (5, в т.ч. «Ответ бастиона»), ассасин (12), «Священный свет» (4) и «Универсальный боец» (4 связки); старые «Ответ» и «Приговор» удалены");
+  assert.equal(techniques.length, 67, "приёмы дерева: колдун «Кровавый путь», варвар (3 ветки), бастион «Стена» (5, в т.ч. «Ответ бастиона»), ассасин (12), «Священный свет» (4) и «Универсальный боец» (4 связки), архимаг (12 приёмов в трёх ветках); старые «Ответ» и «Приговор» удалены");
   for (const id of techniques) assert.ok(content.WEAPON_TECHNIQUES[id], `техника ${id} есть`);
 });
 

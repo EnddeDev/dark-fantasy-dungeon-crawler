@@ -662,6 +662,8 @@ export interface WeaponSkillDef {
     | "poison_knife" | "dagger_volley" | "precise_throw" | "blade_storm"
     | "hunt_snare" | "hunt_cut" | "trap_strike" | "hunt_trap" | "cross_strike" | "blade_dance" | "final_act" | "grand_finale"
     | "precise_lunge" | "split_blow" | "master_strike" | "nagi_sweep"
+    | "ice_spike" | "fire_wall" | "elemental_vortex" | "flame_line" | "grand_scroll"
+    | "black_mark" | "frost_sacrifice" | "blood_seal" | "forbidden_word"
     | TechniqueEffect;
   desc: string;
   /** Приём магический: урон считается магическим (посох и волшебная палочка). */
@@ -1416,6 +1418,16 @@ const ARCHETYPE_TECHNIQUES: WeaponSkillDef[] = [
   { id: "soul_reprise", name: "Реприза души", intReq: 5, cooldown: 4, scaleStat: "int", scaleMult: 3.4, effect: "skill_leech", desc: "Урон оружия + 3.4×ИНТ сквозь броню; лечит на 35% урона и сокращает откат на 2." },
   { id: "warding_word", name: "Слово защиты", intReq: 4, cooldown: 4, scaleStat: "int", scaleMult: 2.0, effect: "full_guard", desc: "Урон оружия + 2.0×ИНТ; полная защита от урона на 2 хода." },
   { id: "scroll_tempest", name: "Буря свитков", intReq: 5, cooldown: 4, scaleStat: "int", scaleMult: 2.8, effect: "create_scroll", desc: "Урон оружия + 2.8×ИНТ; создаёт 2 случайных свитка и сразу применяет один." },
+  /* Архимаг: ветки «Стихийный» (горение и лёд), «Ученый» (свитки), «Запретный» (урон себе и негативы). */
+  { id: "ice_spike", name: "Ледяной шип", intReq: 4, cooldown: 3, scaleStat: "int", scaleMult: 2.2, effect: "ice_spike", magic: true, desc: "Урон оружия + 2.2×ИНТ; обморожение на 3 раунда." },
+  { id: "fire_wall", name: "Огненная стена", intReq: 4, cooldown: 3, scaleStat: "int", scaleMult: 1.8, effect: "fire_wall", magic: true, desc: "Урон оружия + 1.8×ИНТ; горение на 3 раунда; полная защита на 1 ход." },
+  { id: "elemental_vortex", name: "Стихийный вихрь", intReq: 5, cooldown: 4, scaleStat: "int", scaleMult: 2.6, effect: "elemental_vortex", magic: true, desc: "Урон оружия + 2.6×ИНТ; горение и обморожение на 3 раунда; если враг уже горит и заморожен, урон ×1.3." },
+  { id: "flame_line", name: "Пламенная строка", intReq: 4, cooldown: 3, scaleStat: "int", scaleMult: 2.2, effect: "flame_line", magic: true, desc: "Урон оружия + 2.2×ИНТ; создаёт свиток; если на враге горит, создаёт второй." },
+  { id: "grand_scroll", name: "Большой свод", intReq: 5, cooldown: 4, scaleStat: "int", scaleMult: 2.6, effect: "grand_scroll", magic: true, desc: "Урон оружия + 2.6×ИНТ; создаёт 2 свитка и сразу применяет оба." },
+  { id: "black_mark", name: "Чёрная метка", intReq: 4, cooldown: 3, scaleStat: "int", scaleMult: 2.2, effect: "black_mark", magic: true, desc: "Урон оружия + 2.2×ИНТ; проклятие на враге на 2 раунда; кровотечение на герое на 1 раунд." },
+  { id: "frost_sacrifice", name: "Ледяная жертва", intReq: 4, cooldown: 3, scaleStat: "int", scaleMult: 2.4, effect: "frost_sacrifice", magic: true, desc: "Урон оружия + 2.4×ИНТ; обморожение на герое и враге на 2 раунда." },
+  { id: "blood_seal", name: "Кровавая печать", intReq: 4, cooldown: 3, scaleStat: "int", scaleMult: 2.0, effect: "blood_seal", magic: true, desc: "Урон оружия + 2.0×ИНТ; герой теряет 10% макс. ОЗ; кровотечение на враге на 3 раунда." },
+  { id: "forbidden_word", name: "Запретное слово", intReq: 5, cooldown: 4, scaleStat: "int", scaleMult: 3.0, effect: "forbidden_word", magic: true, desc: "Урон оружия + 3.0×ИНТ; яд на герое на 2 раунда; на враге проклятие, обморожение и кровотечение на 2 раунда." },
   /* Кровавый путь (колдун). Эффекты пока не реализованы в бою: приём пока наносит обычный урон. */
   { id: "blood_oath", name: "Клятва крови", intReq: 4, cooldown: 3, scaleStat: "int", scaleMult: 1.5, effect: "blood_oath", desc: "Урон оружия; снимает 25% текущего ОЗ, атака +25% на 3 хода." },
   { id: "blood_veil", name: "Кровяной покров", intReq: 4, cooldown: 4, scaleStat: "int", scaleMult: 2.0, effect: "blood_veil", desc: "Барьер на 2 хода, величина — удвоенный ИНТ. Стоит 5% макс. ОЗ." },
@@ -1463,7 +1475,7 @@ export const TECHNIQUE_POOL: Record<string, string[]> = {
   duelist_kusarigama: ["shadow_snare", "venom_chain", "empty_step", "hunt_snare", "hunt_cut", "trap_strike", "hunt_trap", "cross_strike", "blade_dance", "final_act", "grand_finale", "counter_lunge", "precise_lunge", "split_blow", "master_strike"],
   duelist_nagamaki: ["nagi_sweep", "hunt_snare", "hunt_cut", "trap_strike", "hunt_trap", "cross_strike", "blade_dance", "final_act", "grand_finale", "counter_lunge", "precise_lunge", "split_blow", "master_strike"],
   warlock_scepter: ["pact_drain", "curse_brand", "soul_reprise", "blood_oath", "pact_call"],
-  archmage_censer: ["word_creation", "warding_word", "scroll_tempest"],
+  archmage_censer: ["word_creation", "warding_word", "scroll_tempest", "ice_spike", "fire_wall", "elemental_vortex", "flame_line", "grand_scroll", "black_mark", "frost_sacrifice", "blood_seal", "forbidden_word"],
   ...NEW_POOL_BY_BASE,
 };
 
