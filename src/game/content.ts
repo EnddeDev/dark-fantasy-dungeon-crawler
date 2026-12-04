@@ -660,6 +660,8 @@ export interface WeaponSkillDef {
     | "toxic_strike" | "acid_spit" | "venom_fog" | "deadly_cocktail"
     | "shadow_strike" | "precise_strike" | "veiled_lunge" | "execution_dark"
     | "poison_knife" | "dagger_volley" | "precise_throw" | "blade_storm"
+    | "hunt_snare" | "hunt_cut" | "trap_strike" | "hunt_trap" | "cross_strike" | "blade_dance" | "final_act" | "grand_finale"
+    | "precise_lunge" | "split_blow" | "master_strike" | "nagi_sweep"
     | TechniqueEffect;
   desc: string;
   /** Приём магический: урон считается магическим (посох и волшебная палочка). */
@@ -973,6 +975,7 @@ const WEAPON_TYPE_FIX: Record<string, WeaponType> = {
   rapier: "rapier",
   sword: "sword", abyss: "sword",
   spear: "spear",
+  duelist_nagamaki: "spear",
   axe: "axe",
   hammer: "hammer", bulwark_mace: "hammer", start_mace: "hammer",
   greatsword: "greatsword",
@@ -986,7 +989,7 @@ const WEAPON_TYPE_FIX: Record<string, WeaponType> = {
 /** Тип снаряжения для каждой базы. */
 const GEAR_KIND_FIX: Record<string, GearKind> = {
   /* Оружие */
-  knife: "weapon", dagger: "weapon", rapier: "weapon", sword: "weapon", spear: "weapon",
+  knife: "weapon", dagger: "weapon", rapier: "weapon", sword: "weapon", spear: "weapon", duelist_nagamaki: "weapon",
   axe: "weapon", hammer: "weapon", abyss: "weapon", staff: "weapon", greatsword: "weapon",
   warhammer2: "weapon", bulwark_mace: "weapon", barbarian_greataxe: "weapon",
   assassin_stiletto: "weapon", duelist_kusarigama: "weapon", warlock_scepter: "weapon",
@@ -1324,6 +1327,13 @@ const ARCHETYPE_GEAR: GearBaseDef[] = [
     weaponSkill: { id: "shadow_snare", name: "Теневой захват", intReq: 3, cooldown: 2, scaleStat: "agi", scaleMult: 1.8, effect: "debuff_damage", desc: "Урон оружия + 1.8×ЛОВ; +10% урона за каждый негативный эффект на враге (до 40%)." },
   },
   {
+    id: "duelist_nagamaki", name: "Нагината тени", slot: "mainHand", hands: 2, gearClass: "heavy", stat: "agi", archetype: "duelist",
+    dmg: [9, 13], level: 5, minFloor: 5, idIntReq: 5, idGoldCost: 130,
+    desc: "Двуручная нагината: длинное лезвие держит врага на расстоянии. Тяжёлая, зато под неё работают двуручные приёмы и ловушки.",
+    preferredEpic: "shadow_volley",
+    weaponSkill: { id: "nagi_sweep", name: "Размах нагинаты", intReq: 3, cooldown: 2, scaleStat: "agi", scaleMult: 1.6, effect: "nagi_sweep", desc: "Урон оружия + 1.6×ЛОВ." },
+  },
+  {
     id: "warlock_scepter", name: "Скипетр тёмного пакта", slot: "mainHand", gearClass: "light", stat: "int", archetype: "warlock",
     dmg: [6, 9], level: 4, minFloor: 4, idIntReq: 5, idGoldCost: 100,
     desc: "Не для удара — для печати. Каждый приём возвращает часть крови владельца.",
@@ -1390,6 +1400,18 @@ const ARCHETYPE_TECHNIQUES: WeaponSkillDef[] = [
   { id: "opening_strike", name: "Удар открытия", intReq: 4, cooldown: 3, scaleStat: "agi", scaleMult: 2.4, effect: "first_strike", desc: "Урон оружия + 2.4×ЛОВ; в первые 2 раунда урон приёма удваивается." },
   { id: "venom_chain", name: "Ядовитая цепь", intReq: 3, cooldown: 2, scaleStat: "agi", scaleMult: 1.6, effect: "poison", desc: "Урон оружия + 1.6×ЛОВ и отравление на 3 раунда." },
   { id: "empty_step", name: "Встречный выпад", intReq: 4, cooldown: 3, scaleStat: "agi", scaleMult: 1.5, effect: "counter_thrust", desc: "Урон оружия + 1.5×ЛОВ; если враг атаковал в прошлом раунде — контратака по нему." },
+  { id: "hunt_snare", name: "Растяжка", intReq: 3, cooldown: 2, scaleStat: "agi", scaleMult: 1.0, effect: "hunt_snare", desc: "Урон оружия + 1.0×ЛОВ; ставит ловушку на врага." },
+  { id: "hunt_cut", name: "Двуручный разрез", intReq: 4, cooldown: 3, scaleStat: "agi", scaleMult: 1.8, effect: "hunt_cut", desc: "Урон оружия + 1.8×ЛОВ; если на враге ловушка — урон ×1.5." },
+  { id: "trap_strike", name: "Удар в западню", intReq: 4, cooldown: 3, scaleStat: "agi", scaleMult: 1.6, effect: "trap_strike", desc: "Урон оружия + 1.6×ЛОВ; если на враге ловушка, она срабатывает в ударе, урон ×1.5." },
+  { id: "hunt_trap", name: "Охотничий капкан", intReq: 5, cooldown: 4, scaleStat: "agi", scaleMult: 2.0, effect: "hunt_trap", desc: "Урон оружия + 2.0×ЛОВ; ставит ловушку и сразу срабатывает; при ОЗ врага ниже 50% — дважды." },
+  { id: "cross_strike", name: "Перекрёстный удар", intReq: 3, cooldown: 2, scaleStat: "agi", scaleMult: 1.4, effect: "cross_strike", desc: "Урон оружия + 1.4×ЛОВ дважды; второй удар — контрудар." },
+  { id: "blade_dance", name: "Танец клинков", intReq: 4, cooldown: 3, scaleStat: "agi", scaleMult: 1.2, effect: "blade_dance", desc: "Три удара подряд: урон оружия + 1.2×ЛОВ каждый. В комбо даёт три разных типа: приём, удар и особое." },
+  { id: "final_act", name: "Финальный номер", intReq: 4, cooldown: 3, scaleStat: "agi", scaleMult: 1.8, effect: "final_act", desc: "Контрудар: урон оружия + 1.8×ЛОВ, +50% урона; случайный эффект гарантирован." },
+  { id: "grand_finale", name: "Коронный выход", intReq: 5, cooldown: 4, scaleStat: "agi", scaleMult: 1.6, effect: "grand_finale", desc: "Три удара подряд: урон оружия + 1.6×ЛОВ; каждый даёт стак комбо и случайный эффект." },
+  { id: "counter_lunge", name: "Ответный выпад", intReq: 3, cooldown: 2, scaleStat: "agi", scaleMult: 1.5, effect: "counter_thrust", desc: "Урон оружия + 1.5×ЛОВ; если враг атаковал в прошлом раунде — контрудар." },
+  { id: "precise_lunge", name: "Точный выпад", intReq: 4, cooldown: 3, scaleStat: "agi", scaleMult: 1.6, effect: "precise_lunge", desc: "Урон оружия + 1.6×ЛОВ; шанс крита этого удара +20%." },
+  { id: "split_blow", name: "Раскол", intReq: 4, cooldown: 3, scaleStat: "agi", scaleMult: 1.5, effect: "split_blow", desc: "Урон оружия + 1.5×ЛОВ; раскол брони −3 на 2 раунда." },
+  { id: "master_strike", name: "Удар мастера", intReq: 5, cooldown: 4, scaleStat: "agi", scaleMult: 2.0, effect: "master_strike", desc: "Урон оружия + 2.0×ЛОВ; контрудар с гарантированным критом и раскол брони −3 на 2 раунда." },
   { id: "curse_brand", name: "Печать проклятия", intReq: 4, cooldown: 3, scaleStat: "int", scaleMult: 2.6, effect: "curse_brand", desc: "Урон оружия + 2.6×ИНТ; проклятие и холод на 3 раунда." },
   { id: "soul_reprise", name: "Реприза души", intReq: 5, cooldown: 4, scaleStat: "int", scaleMult: 3.4, effect: "skill_leech", desc: "Урон оружия + 3.4×ИНТ сквозь броню; лечит на 35% урона и сокращает откат на 2." },
   { id: "warding_word", name: "Слово защиты", intReq: 4, cooldown: 4, scaleStat: "int", scaleMult: 2.0, effect: "full_guard", desc: "Урон оружия + 2.0×ИНТ; полная защита от урона на 2 хода." },
@@ -1438,7 +1460,8 @@ export const TECHNIQUE_POOL: Record<string, string[]> = {
   bulwark_mace: ["bulwark_answer", "bulwark_wall", "bulwark_verdict", "wall_shed", "wall_unbreak", "light_advance", "sunlight_enemy", "sunlight_self", "sacred_judgment", "combo_link", "combo_double", "combo_triple", "combo_storm"],
   barbarian_greataxe: ["rage_sweep", "skull_split", "berserk_vortex", "berserk_guard", "giant_strike", "giant_heavy", "giant_stone", "giant_weight", "nature_strike", "nature_blast", "nature_cover", "nature_awaken"],
   assassin_stiletto: ["death_mark", "twin_fangs", "opening_strike", "toxic_strike", "acid_spit", "venom_fog", "deadly_cocktail", "shadow_strike", "precise_strike", "veiled_lunge", "execution_dark", "poison_knife", "dagger_volley", "precise_throw", "blade_storm"],
-  duelist_kusarigama: ["shadow_snare", "venom_chain", "empty_step"],
+  duelist_kusarigama: ["shadow_snare", "venom_chain", "empty_step", "hunt_snare", "hunt_cut", "trap_strike", "hunt_trap", "cross_strike", "blade_dance", "final_act", "grand_finale", "counter_lunge", "precise_lunge", "split_blow", "master_strike"],
+  duelist_nagamaki: ["nagi_sweep", "hunt_snare", "hunt_cut", "trap_strike", "hunt_trap", "cross_strike", "blade_dance", "final_act", "grand_finale", "counter_lunge", "precise_lunge", "split_blow", "master_strike"],
   warlock_scepter: ["pact_drain", "curse_brand", "soul_reprise", "blood_oath", "pact_call"],
   archmage_censer: ["word_creation", "warding_word", "scroll_tempest"],
   ...NEW_POOL_BY_BASE,

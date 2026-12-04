@@ -112,32 +112,6 @@ function buildBranch(init: BranchInit): SkillBranchDef {
 }
 
 const BRANCH_INITS: BranchInit[] = [
-  // ── Дуэлянт: кусарикама ──
-  {
-    id: "shade", archetype: "duelist", name: "Тень на ране",
-    desc: "Негативные эффекты на враге копят комбо и усиливают захват.",
-    passive: { name: "Тень на ране", desc: "Каждый негативный эффект на враге даёт 1 стак комбо (максимум {max}).", values: { max: [3, 4, 5] } },
-    tech: { name: "Теневой захват", technique: "shadow_snare", desc: "Урон оружия + 1,8×ЛОВ. Каждый стак комбо тоже считается как негативный эффект: +10% урона за каждый." },
-    up: { name: "Потолок тени", desc: "Потолок бонуса {cap}% (вместо 40%).", values: { cap: [50, 60, 70] } },
-    fx: { name: "Оглушающий захват", desc: "Захват оглушает врага на 1 ход с шансом {chance}%.", values: { chance: [10, 20, 30] } },
-  },
-  {
-    id: "venom", archetype: "duelist", name: "Яд на клинке",
-    desc: "Контратаки отравляют врага, цепь продлевает яд.",
-    passive: { name: "Яд на клинке", desc: "Каждая контратака отравляет врага на 1 раунд: {pct}% макс. ОЗ за ход.", values: { pct: [2, 3, 4] } },
-    tech: { name: "Ядовитая цепь", technique: "venom_chain", desc: "Урон оружия + 1,6×ЛОВ и отравление на 3 раунда. Если враг уже отравлен, срок продлевается на {ext} раунд(ов).", values: { ext: [1, 2, 3] } },
-    up: { name: "Цепь яда", desc: "Отравление цепи +{pct}% макс. ОЗ врага за ход.", values: { pct: [1, 2, 3] } },
-    fx: { name: "Паралич яда", desc: "Отравленный враг пропускает свой ход с шансом {chance}%.", values: { chance: [10, 15, 20] } },
-  },
-  {
-    id: "wait", archetype: "duelist", name: "Выжидание",
-    desc: "Тот, кто выжидал, бьёт первым; контратака оглушает.",
-    passive: { name: "Выжидание", desc: "Если в прошлом раунде ты не атаковал, первый удар +{bonus}% урона.", values: { bonus: [10, 15, 20] } },
-    tech: { name: "Встречный выпад", technique: "empty_step", desc: "Урон оружия + 1,5×ЛОВ; если враг атаковал в прошлом раунде — контратака. Выпад получает бонус Выжидания." },
-    up: { name: "Быстрый выпад", desc: "Контратака не тратит перезарядку." },
-    fx: { name: "Оглушающая контра", desc: "Контратака оглушает врага на 1 ход с шансом {chance}%.", values: { chance: [10, 20, 30] } },
-  },
-
   // ── Колдун: скипетр пакта ──
   {
     id: "brand", archetype: "warlock", name: "Тёмный отпечаток",
@@ -596,7 +570,126 @@ const SCOUT_BRANCH: SkillBranchDef = {
   nodes: SCOUT_NODES,
 };
 
-export const SKILL_BRANCHES: SkillBranchDef[] = [...BRANCH_INITS.map(buildBranch), BLOOD_BRANCH, BERSERK_BRANCH, GIANT_BRANCH, NATURE_BRANCH, WALL_BRANCH, LIGHT_BRANCH, COMBO_BRANCH, TOXIN_BRANCH, UNSEEN_BRANCH, SCOUT_BRANCH];
+
+/**
+ * Дуэлянт (ЛОВ): три ветки по 13 узлов, раскладка как у «Кровавого пути» и «Ассасина».
+ * Охотник — двуручное оружие, контратака и ловушки на действия врага.
+ * Артист — комбо действий и контрудары со случайным эффектом.
+ * Мастер боя — сильные контрудары, перехват хода, криты и раскол.
+ * Ранги: вход ветки — макс. 3, глубже — 2, сходимость и P7 — 1; приёмы — 1.
+ */
+const HUNTER_NODES: SkillNodeDef[] = [
+  { id: "hunter_p1", branch: "hunter", archetype: "duelist", kind: "passive", maxRank: 3, requires: null, name: "Капкан",
+    desc: "Контратака ставит ловушку. Срабатывание: следующий удар героя +{pct}% урона.", values: { pct: [10, 15, 20] } },
+  { id: "hunter_p2", branch: "hunter", archetype: "duelist", kind: "passive", maxRank: 3, requires: null, name: "Двуручный замах",
+    desc: "Урон двуручным оружием +{pct}%.", values: { pct: [10, 15, 20] } },
+  { id: "hunter_p5", branch: "hunter", archetype: "duelist", kind: "passive", maxRank: 3, requires: null, name: "Засада",
+    desc: "Срабатывание ловушки накладывает раскол брони врага −{armor} на 2 раунда.", values: { armor: [2, 3, 4] } },
+  { id: "hunter_n1", branch: "hunter", archetype: "duelist", kind: "passive", maxRank: 2, requires: "hunter_p1", name: "Зазубрины",
+    desc: "Срабатывание ловушки наносит врагу {pct}% макс. ОЗ.", values: { pct: [5, 10, 10] } },
+  { id: "hunter_p3", branch: "hunter", archetype: "duelist", kind: "passive", maxRank: 2, requires: "hunter_p1", name: "Чуткость",
+    desc: "Обычная атака с шансом {chance}% тоже ставит ловушку.", values: { chance: [15, 25, 25] } },
+  { id: "hunter_n2", branch: "hunter", archetype: "duelist", kind: "passive", maxRank: 2, requires: "hunter_p2", name: "Размах",
+    desc: "Приёмы двуручным оружием +{pct}% урона.", values: { pct: [10, 15, 15] } },
+  { id: "hunter_p4", branch: "hunter", archetype: "duelist", kind: "passive", maxRank: 2, requires: "hunter_p2", name: "Упор",
+    desc: "Атака двуручным оружием даёт +{armor} брони до начала следующего хода героя.", values: { armor: [2, 4, 4] } },
+  { id: "hunter_p6", branch: "hunter", archetype: "duelist", kind: "passive", maxRank: 2, requires: "hunter_p5", name: "Ловчий",
+    desc: "Срабатывание ловушки даёт {stacks} стак(а) комбо.", values: { stacks: [1, 2, 2] } },
+  { id: "hunter_t1", branch: "hunter", archetype: "duelist", kind: "technique", maxRank: 1, requires: "hunter_p3", name: "Растяжка",
+    desc: "Урон оружия + 1,0×ЛОВ; ставит ловушку на врага.", technique: "hunt_snare", values: {} },
+  { id: "hunter_t2", branch: "hunter", archetype: "duelist", kind: "technique", maxRank: 1, requires: "hunter_p4", name: "Двуручный разрез",
+    desc: "Урон оружия + 1,8×ЛОВ; если на враге ловушка — урон ×1,5.", technique: "hunt_cut", values: {} },
+  { id: "hunter_t3", branch: "hunter", archetype: "duelist", kind: "technique", maxRank: 1, requires: "hunter_p6", name: "Удар в западню",
+    desc: "Урон оружия + 1,6×ЛОВ; если на враге ловушка, она срабатывает в ударе, урон ×1,5.", technique: "trap_strike", values: {} },
+  { id: "hunter_t4", branch: "hunter", archetype: "duelist", kind: "technique", maxRank: 1, requires: null, requiresAll: ["hunter_t1", "hunter_t2", "hunter_t3"], name: "Охотничий капкан",
+    desc: "Урон оружия + 2,0×ЛОВ; ставит ловушку и сразу срабатывает; при ОЗ врага ниже 50% — дважды.", technique: "hunt_trap", values: {} },
+  { id: "hunter_p7", branch: "hunter", archetype: "duelist", kind: "passive", maxRank: 1, requires: "hunter_t4", name: "Ответный залп — ловушка",
+    desc: "«Ответный залп» ставит ловушку на врага.", values: {} },
+];
+
+const ARTIST_NODES: SkillNodeDef[] = [
+  { id: "artist_p1", branch: "artist", archetype: "duelist", kind: "passive", maxRank: 3, requires: null, name: "Ритм",
+    desc: "Контратака +{pct}% урона за каждый стак комбо.", values: { pct: [3, 5, 7] } },
+  { id: "artist_p2", branch: "artist", archetype: "duelist", kind: "passive", maxRank: 3, requires: null, name: "Афиша",
+    desc: "Контратака +{pct}% урона за каждый разный тип действия в этом ходу.", values: { pct: [5, 10, 15] } },
+  { id: "artist_p5", branch: "artist", archetype: "duelist", kind: "passive", maxRank: 3, requires: null, name: "Случайный трюк",
+    desc: "Контрудар накладывает случайный эффект с шансом {chance}%: кровотечение, яд, обморожение, горение или проклятье.", values: { chance: [20, 30, 40] } },
+  { id: "artist_n1", branch: "artist", archetype: "duelist", kind: "passive", maxRank: 2, requires: "artist_p1", name: "Лёгкая рука",
+    desc: "Каждый стак комбо восстанавливает {stam} выносливости в начале хода.", values: { stam: [2, 4, 4] } },
+  { id: "artist_p3", branch: "artist", archetype: "duelist", kind: "passive", maxRank: 2, requires: "artist_p1", name: "Перекрёсток",
+    desc: "Контрудар, давший стак комбо, с шансом {chance}% даёт ещё один стак.", values: { chance: [15, 25, 25] } },
+  { id: "artist_n2", branch: "artist", archetype: "duelist", kind: "passive", maxRank: 2, requires: "artist_p2", name: "Программа",
+    desc: "Первая контратака в ходу +{pct}% урона.", values: { pct: [10, 15, 15] } },
+  { id: "artist_p4", branch: "artist", archetype: "duelist", kind: "passive", maxRank: 2, requires: "artist_p2", name: "Смена ролей",
+    desc: "Новое действие в комбо (не первое) восстанавливает {stam} выносливости.", values: { stam: [5, 10, 10] } },
+  { id: "artist_p6", branch: "artist", archetype: "duelist", kind: "passive", maxRank: 2, requires: "artist_p5", name: "Бис",
+    desc: "Случайный эффект от контрудара держится на +{rounds} раунд(а) дольше.", values: { rounds: [1, 2, 2] } },
+  { id: "artist_t1", branch: "artist", archetype: "duelist", kind: "technique", maxRank: 1, requires: "artist_p3", name: "Перекрёстный удар",
+    desc: "Урон оружия + 1,4×ЛОВ дважды; второй удар — контрудар.", technique: "cross_strike", values: {} },
+  { id: "artist_t2", branch: "artist", archetype: "duelist", kind: "technique", maxRank: 1, requires: "artist_p4", name: "Танец клинков",
+    desc: "Три удара подряд: урон оружия + 1,2×ЛОВ каждый. В комбо даёт три разных типа: приём, удар и особое.", technique: "blade_dance", values: {} },
+  { id: "artist_t3", branch: "artist", archetype: "duelist", kind: "technique", maxRank: 1, requires: "artist_p6", name: "Финальный номер",
+    desc: "Контрудар: урон оружия + 1,8×ЛОВ, +50% урона; случайный эффект гарантирован.", technique: "final_act", values: {} },
+  { id: "artist_t4", branch: "artist", archetype: "duelist", kind: "technique", maxRank: 1, requires: null, requiresAll: ["artist_t1", "artist_t2", "artist_t3"], name: "Коронный выход",
+    desc: "Три удара подряд: урон оружия + 1,6×ЛОВ; каждый даёт стак комбо и случайный эффект.", technique: "grand_finale", values: {} },
+  { id: "artist_p7", branch: "artist", archetype: "duelist", kind: "passive", maxRank: 1, requires: "artist_t4", name: "Ответный залп — номер",
+    desc: "«Ответный залп» накладывает случайный эффект на врага; при комбо из трёх разных типов действий залп повторяется.", values: {} },
+];
+
+const DUEL_MASTER_NODES: SkillNodeDef[] = [
+  { id: "duel_master_p1", branch: "duel_master", archetype: "duelist", kind: "passive", maxRank: 3, requires: null, name: "Сильный ответ",
+    desc: "Контрудар +{pct}% урона.", values: { pct: [10, 15, 20] } },
+  { id: "duel_master_p2", branch: "duel_master", archetype: "duelist", kind: "passive", maxRank: 3, requires: null, name: "Точный расчёт",
+    desc: "Шанс крита +{pct}%.", values: { pct: [4, 6, 8] } },
+  { id: "duel_master_p5", branch: "duel_master", archetype: "duelist", kind: "passive", maxRank: 3, requires: null, name: "Перехват",
+    desc: "После удачного контрудара с шансом {chance}% герой получает внеочередной ход (не чаще одного раза за раунд).", values: { chance: [10, 20, 30] } },
+  { id: "duel_master_n1", branch: "duel_master", archetype: "duelist", kind: "passive", maxRank: 2, requires: "duel_master_p1", name: "Ответный крит",
+    desc: "Крит контрудара +{pct}% урона.", values: { pct: [10, 20, 20] } },
+  { id: "duel_master_p3", branch: "duel_master", archetype: "duelist", kind: "passive", maxRank: 2, requires: "duel_master_p1", name: "Раскол-шаг",
+    desc: "Контрудар накладывает раскол брони −{armor} на 2 раунда.", values: { armor: [1, 2, 2] } },
+  { id: "duel_master_n2", branch: "duel_master", archetype: "duelist", kind: "passive", maxRank: 2, requires: "duel_master_p2", name: "Меткий расчёт",
+    desc: "Крит +{pct}% урона.", values: { pct: [10, 15, 15] } },
+  { id: "duel_master_p4", branch: "duel_master", archetype: "duelist", kind: "passive", maxRank: 2, requires: "duel_master_p2", name: "Холодный расчёт",
+    desc: "Крит возвращает {stam} выносливости.", values: { stam: [5, 10, 10] } },
+  { id: "duel_master_p6", branch: "duel_master", archetype: "duelist", kind: "passive", maxRank: 2, requires: "duel_master_p5", name: "Эффект раскола",
+    desc: "Раскол брони снимает ещё {armor} брони.", values: { armor: [1, 2, 2] } },
+  { id: "duel_master_t1", branch: "duel_master", archetype: "duelist", kind: "technique", maxRank: 1, requires: "duel_master_p3", name: "Ответный выпад",
+    desc: "Урон оружия + 1,5×ЛОВ; если враг атаковал в прошлом раунде — контрудар.", technique: "counter_lunge", values: {} },
+  { id: "duel_master_t2", branch: "duel_master", archetype: "duelist", kind: "technique", maxRank: 1, requires: "duel_master_p4", name: "Точный выпад",
+    desc: "Урон оружия + 1,6×ЛОВ; шанс крита этого удара +20%.", technique: "precise_lunge", values: {} },
+  { id: "duel_master_t3", branch: "duel_master", archetype: "duelist", kind: "technique", maxRank: 1, requires: "duel_master_p6", name: "Раскол",
+    desc: "Урон оружия + 1,5×ЛОВ; раскол брони −3 на 2 раунда.", technique: "split_blow", values: {} },
+  { id: "duel_master_t4", branch: "duel_master", archetype: "duelist", kind: "technique", maxRank: 1, requires: null, requiresAll: ["duel_master_t1", "duel_master_t2", "duel_master_t3"], name: "Удар мастера",
+    desc: "Урон оружия + 2,0×ЛОВ; контрудар с гарантированным критом и раскол брони −3 на 2 раунда.", technique: "master_strike", values: {} },
+  { id: "duel_master_p7", branch: "duel_master", archetype: "duelist", kind: "passive", maxRank: 1, requires: "duel_master_t4", name: "Ответный залп — перехват",
+    desc: "«Ответный залп» после удара даёт внеочередной ход (не чаще одного раза за раунд).", values: {} },
+];
+
+const HUNTER_BRANCH: SkillBranchDef = {
+  id: "hunter",
+  archetype: "duelist",
+  name: "Охотник",
+  desc: "Двуручное оружие, контратака и ловушки на действия врага. Три под-ветки сходятся в «Охотничьем капкане».",
+  nodes: HUNTER_NODES,
+};
+
+const ARTIST_BRANCH: SkillBranchDef = {
+  id: "artist",
+  archetype: "duelist",
+  name: "Артист",
+  desc: "Комбо действий и контрудары со случайным эффектом. Три под-ветки сходятся в «Коронном выходе».",
+  nodes: ARTIST_NODES,
+};
+
+const DUEL_MASTER_BRANCH: SkillBranchDef = {
+  id: "duel_master",
+  archetype: "duelist",
+  name: "Мастер боя",
+  desc: "Сильные контрудары, перехват хода, криты и раскол. Три под-ветки сходятся в «Ударе мастера».",
+  nodes: DUEL_MASTER_NODES,
+};
+
+export const SKILL_BRANCHES: SkillBranchDef[] = [...BRANCH_INITS.map(buildBranch), BLOOD_BRANCH, BERSERK_BRANCH, GIANT_BRANCH, NATURE_BRANCH, WALL_BRANCH, LIGHT_BRANCH, COMBO_BRANCH, TOXIN_BRANCH, UNSEEN_BRANCH, SCOUT_BRANCH, HUNTER_BRANCH, ARTIST_BRANCH, DUEL_MASTER_BRANCH];
 
 export const SKILL_NODES: SkillNodeDef[] = SKILL_BRANCHES.flatMap((b) => b.nodes);
 

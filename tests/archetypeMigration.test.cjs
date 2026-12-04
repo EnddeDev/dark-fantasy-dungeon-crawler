@@ -104,15 +104,15 @@ test("ранги навыков: старые ветки и узлы чужог�
   assert.deepEqual(migration.migrateSkillRanks({ rage_passive: 3, thirst_passive: 2, windup_passive: 1 }, "barbarian"), {}, "старые ветки варвара не переходят");
 });
 
-test("ранги навыков: узел без открытого предка отбрасывается (приём без пассива)", () => {
+test("ранги навыков: старые ветки дуэлянта («Тень», «Яд», «Выжидание») не переходят", () => {
   assert.deepEqual(
     migration.migrateSkillRanks({ shade_passive: 2, venom_tech: 1, venom_up: 2 }, "duelist"),
-    { shade_passive: 2 },
-    "приём венома без пассива и усиление без приёма не остаются",
+    {},
+    "старые ветки дуэлянта удалены, их ранги не переносятся",
   );
   assert.deepEqual(
-    migration.migrateSkillRanks({ venom_passive: 1, venom_tech: 1, venom_up: 2 }, "duelist"),
-    { venom_passive: 1, venom_tech: 1, venom_up: 2 },
+    migration.migrateSkillRanks({ venom_passive: 1, venom_tech: 1, wait_passive: 2 }, "duelist"),
+    {},
   );
 });
 
@@ -126,5 +126,5 @@ test("клиент: восстановление сохранения перев
     }),
   );
   assert.equal(restored.archetype, "duelist");
-  assert.deepEqual(restored.skillRanks, { shade_passive: 2 });
+  assert.deepEqual(restored.skillRanks, {}, "старые ранги дуэлянта не переносятся");
 });

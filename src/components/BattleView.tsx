@@ -955,6 +955,20 @@ export function BattleView({
             {menuNow === "main" && b.p.archetype && (
               <p className="mb-2 mt-1 text-[0.85rem] leading-snug text-mute">{ARCHETYPES[b.p.archetype].special.desc}</p>
             )}
+            {menuNow === "main" && myTurn && b.p.archetype === "duelist" && Object.entries(b.p.skillRanks ?? {}).some(([k, v]) => k.startsWith("hunter_") && v > 0) && (
+              <div className="mb-2 grid grid-cols-4 gap-1">
+                {(["Любое", "Атака", "Защита", "Особый"] as const).map((label, i) => (
+                  <Btn
+                    key={label}
+                    tone={(b.p.skillState?.trapPick ?? 0) === i ? "flame" : "ghost"}
+                    title={`Ловушка Охотника сработает на действие врага: ${label.toLowerCase() === "любое" ? "любое" : label.toLowerCase()}. Выбор не тратит ход.`}
+                    onClick={() => act({ type: "trap_pick", index: i })}
+                  >
+                    Ловушка: {label}
+                  </Btn>
+                ))}
+              </div>
+            )}
             {menuNow === "main" && (
               <div className="mt-2 grid grid-cols-2 gap-2">
                 <Btn tone="verd" title={`Выносливость: ${guardCost}. ${concText(concentrationDelta("guard"))}. Ход заканчивается.`} disabled={!myTurn || b.p.stamina < guardCost} onClick={() => act({ type: "guard" })}>

@@ -84,16 +84,6 @@ test("комбо: стаки остаются, если герой ударил 
   assert.equal(next.p.statuses.comboStacks, 3);
 });
 
-test("ветка «Тень на ране» (пассив, ранг 2): стаки комбо держатся до конца раунда; потолок тени растёт с рангом", () => {
-  assert.equal(skills.skillNum({ shade_passive: 2 }, "shade_passive", "max"), 4, "пассив: до 4 стаков на ранге 2");
-  assert.equal(skills.skillNum({ shade_up: 1 }, "shade_up", "cap"), 50, "усиление: потолок 50%");
-  assert.equal(skills.skillNum({ shade_up: 3 }, "shade_up", "cap"), 70, "на ранге 3 — 70%");
-  const b = duelFight([], { skillRanks: { shade_passive: 2 } });
-  b.p.statuses.comboStacks = 3;
-  b.p.statuses.comboRound = b.round;
-  const first = endRound(b);
-  assert.equal(first.p.statuses.comboStacks, 3, "1 раунд без удара — стаки на месте");
-});
 test("спец-приём Дуэлянта: контратака и раскол дают стаки комбо", () => {
   const b = duelFight();
   b.p.concentration = 5;
@@ -102,23 +92,17 @@ test("спец-приём Дуэлянта: контратака и раскол
   assert.ok((next.p.statuses.comboStacks ?? 0) <= 5, "не больше 5");
 });
 
-test("ветка «Выжидание» (пассив, ранг 1): если в прошлом раунде не атаковал, первый удар +10%", () => {
-  const plain = duelFight();
-  plain.enemy.armor = 0;
-  const waiting = duelFight([], { skillRanks: { wait_passive: 1 } });
-  waiting.enemy.armor = 0;
-  const hpPlain = withRandom(0.45, () => battle.playerAct(plain, { type: "attack" })).enemy.hp;
-  const hpWait = withRandom(0.45, () => battle.playerAct(waiting, { type: "attack" })).enemy.hp;
-  assert.ok(99999 - hpWait > 99999 - hpPlain, "с «Выжиданием» первый удар сильнее");
-});
 test("«Встречный выпад» — приём с эффектом counter_thrust, его id и название на месте", () => {
   const def = content.WEAPON_TECHNIQUES.empty_step;
   assert.equal(def.name, "Встречный выпад");
   assert.equal(def.effect, "counter_thrust");
 });
 
-test("ветки Дуэлянта: «Тень на ране», «Яд на клинке», «Выжидание»; старые ветки удалены", () => {
-  assert.deepEqual(skills.skillBranchesOf("duelist").map((b) => b.id), ["shade", "venom", "wait"]);
+test("ветки Дуэлянта: «Охотник», «Артист», «Мастер боя»; старые ветки удалены", () => {
+  assert.deepEqual(skills.skillBranchesOf("duelist").map((b) => b.id), ["hunter", "artist", "duel_master"]);
+  assert.equal(skills.skillBranchById("shade"), null, "старая ветка «Тень на ране» удалена");
+  assert.equal(skills.skillBranchById("venom"), null, "старая ветка «Яд на клинке» удалена");
+  assert.equal(skills.skillBranchById("wait"), null, "старая ветка «Выжидание» удалена");
   assert.equal(skills.skillBranchById("combo"), null, "старая ветка «Серия» удалена");
   assert.equal(skills.skillBranchById("split"), null, "старая ветка «Раскол» удалена");
 });

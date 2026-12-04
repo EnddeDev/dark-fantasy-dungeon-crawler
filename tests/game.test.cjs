@@ -1397,6 +1397,7 @@ test("every gear base declares its kind, weight class and affinity", () => {
     seal: ["accessory", "light", "int", "-"],
     greatsword: ["weapon", "heavy", "str", "greatsword"],
     spear: ["weapon", "heavy", "agi", "spear"],
+    duelist_nagamaki: ["weapon", "heavy", "agi", "spear"],
     warhammer2: ["weapon", "heavy", "str", "warhammer"],
     dagger: ["weapon", "light", "agi", "dagger"],
     shield_round: ["armor", "medium", "str", "-"],
@@ -3471,7 +3472,7 @@ test("каждый приём оружия выпадает вместе с пр
   }
   const missing = Object.keys(techniques).filter((id) => !seen.has(id));
   assert.deepEqual(missing, [], `приёмы не выпадают: ${missing.join(", ")}`);
-  assert.equal(Object.keys(techniques).length, 87, "34 новых + архетипные + Жатва бездны + Кровавый путь (3) + Берсерк (2 новых) + Великан и Природа (8 новых) + Стена (2 новых) + Свет (4 новых) + Связки (4 новых) + Ассасин (12 новых)");
+  assert.equal(Object.keys(techniques).length, 100, "34 новых + архетипные + Жатва бездны + Кровавый путь (3) + Берсерк (2 новых) + Великан и Природа (8 новых) + Стена (2 новых) + Свет (4 новых) + Связки (4 новых) + Ассасин (12 новых)");
 });
 
 test("приём всегда считает от той характеристики, которую требует предмет", () => {

@@ -44,6 +44,7 @@ import {
   type WeaponSkillDef,
   WEAPON_TECHNIQUES,
   techniqueDefFor,
+  isTwoHandedWeapon,
 } from "./content";
 import {
   GOLEM_FIRE_MULT,
@@ -301,6 +302,8 @@ export interface BattleState {
       breakRounds?: number;
       /** Снижения брони по источникам: разные складываются, повтор того же источника обновляет срок и значение. */
       breaks?: { source: string; flat: number; pct: number; rounds: number }[];
+      /** Ловушка Охотника на врага: срабатывает на действие выбранного типа. */
+      trap?: "any" | "attack" | "guard" | "special" | null;
       /** Побои: прибавка к получаемому врагом урону (накапливается), раунды. */
       beatMult?: number;
       beatRounds?: number;
@@ -639,7 +642,9 @@ export type PlayerAction =
   | { type: "archetype_skill" }
   | { type: "flee"; rate?: number }
   | { type: "struggle" }
-  | { type: "end_turn" };
+  | { type: "end_turn" }
+  /** Дуэлянт (Охотник): тип действия врага для ловушки; ход не тратится. */
+  | { type: "trap_pick"; index: number };
 
 let flashSeq = 0;
 
@@ -1444,7 +1449,7 @@ export function newBattle(
       passives: [...pl.passives],
       /* Навыки архетипа: ранги узлов дерева и счётчики боя (стаки, упор, флаги хода). */
       skillRanks: activeSkillRanks(pl),
-      skillState: {},
+      skillState: startSkillState(pl),
       itemEffects: heroItemEffects(equippedList(pl).filter((item) => item.identified)),
       hit: d.hit,
       weaponAgi: d.weaponAgi,
@@ -1673,12 +1678,9 @@ function addCombo(b: BattleState, n = 1) {
   b.p.statuses.comboStacks = after;
   push(b, `Комбо: ${after}/${DUELIST_COMBO_MAX} стаков (+${Math.round(after * DUELIST_COMBO_STEP * 100)}% урона).`, "p");
 }
-/** Контратака Дуэлянта: Яд на клинке — каждая контратака отравляет врага на раунд (доля макс. ОЗ за ход). */
+/** Контратака Дуэлянта: удар по врагу; эффекты контратаки — в duelistCounterFx. */
 function duelistCounterHit(b: BattleState, cd: number, note: string, accuracy?: number): number {
   const dealt = hitEnemy(b, cd, "phys", note, true, undefined, accuracy);
-  if (isDuelist(b) && skOn(b, "venom_passive") && b.enemy.hp > 0) {
-    applyEnemyStatus(b, "poison", 1, Math.max(1, Math.round((b.enemy.maxHp * skv(b, "venom_passive", "pct")) / 100)));
-  }
   return dealt;
 }
 /** Контратака Дуэлянта: удачная даёт стак; с рубежом 5 стак даёт каждая, даже промах. */
@@ -1687,6 +1689,99 @@ function comboOnCounter(b: BattleState, dealt: number) {
   if (dealt > 0 || hasPassive(b, "arch_duelist_5")) addCombo(b);
   /* Встречный клинок: после удачной контратаки шанс +1 стак. */
   if (dealt > 0 && hasGearPassive(b, "duelist_phantom") && Math.random() < passivePower(b, "duelist_phantom", "stack") / 100) addCombo(b);
+}
+
+/* ── Дуэлянт: ловушки, случайный эффект, перехват хода ── */
+const TRAP_KINDS = ["any", "attack", "guard", "special"] as const;
+const TRAP_LABELS: Record<string, string> = { any: "любое действие", attack: "атаку", guard: "защиту", special: "особый ход" };
+const DUEL_RANDOM_EFFECTS = ["bleed", "poison", "chill", "burn", "curse"] as const;
+const DUEL_RANDOM_LABELS: Record<string, string> = { bleed: "кровотечение", poison: "яд", chill: "обморожение", burn: "горение", curse: "проклятье" };
+
+/** При старте боя: двуручное оружие в главной руке запоминается как флаг навыков. */
+function startSkillState(pl: Player): Record<string, number> {
+  const main = getEquippedGear(pl).mainHand;
+  return main && isTwoHandedWeapon(main) ? { twoHanded: 1 } : {};
+}
+function twoHandedNow(b: BattleState): boolean {
+  return skc(b, "twoHanded") > 0;
+}
+/** Тип действия, который выбрал игрок для ловушки (кнопка в панели боя). */
+function trapPickKind(b: BattleState): "any" | "attack" | "guard" | "special" {
+  return TRAP_KINDS[Math.max(0, Math.min(TRAP_KINDS.length - 1, skc(b, "trapPick")))];
+}
+/** Ставит ловушку на врага: одна активная, новая заменяет старую. */
+function setTrap(b: BattleState) {
+  if (!isDuelist(b) || b.enemy.hp <= 0) return;
+  const kind = trapPickKind(b);
+  b.enemy.statuses.trap = kind;
+  push(b, `Ловушка установлена: сработает на ${TRAP_LABELS[kind]} врага.`, "p");
+}
+function trapMatches(kind: "any" | "attack" | "guard" | "special", move: EnemyMove): boolean {
+  if (kind === "any") return true;
+  if (kind === "guard") return move === "guard";
+  if (kind === "attack") return STRIKE_MOVES.includes(move);
+  return move !== "guard" && !STRIKE_MOVES.includes(move);
+}
+/** Срабатывание ловушки: бонусы узлов Охотника; «дважды» — повтор бонусов. */
+function springTrap(b: BattleState, label: string, times = 1) {
+  if (!b.enemy.statuses.trap || b.enemy.hp <= 0) return;
+  b.enemy.statuses.trap = null;
+  push(b, `Ловушка срабатывает: ${label}.`, "p");
+  for (let k = 0; k < times && b.enemy.hp > 0; k++) {
+    if (skOn(b, "hunter_n1")) {
+      const dmg = Math.max(1, Math.round((b.enemy.maxHp * skv(b, "hunter_n1", "pct")) / 100));
+      b.enemy.hp = Math.max(0, b.enemy.hp - dmg);
+      push(b, `Зазубрины: ${dmg} урона.`, "p");
+    }
+    if (skOn(b, "hunter_p5") && b.enemy.hp > 0) applyEnemyBreak(b, skv(b, "hunter_p5", "armor"), 0, 2, "Засада");
+    if (skOn(b, "hunter_p6")) addCombo(b, skv(b, "hunter_p6", "stacks"));
+    if (skOn(b, "hunter_p1")) sks(b, "trapNextPct", skv(b, "hunter_p1", "pct"));
+  }
+  if (b.enemy.hp <= 0) defeatEnemy(b);
+}
+/** Множитель урона приёма по ловушке: Двуручный разрез (T2) и Удар в западню (T3) — ×1,5; Финальный номер — ×1,5. */
+function duelistTechMult(b: BattleState, eff: string | undefined): number {
+  if (!isDuelist(b)) return 1;
+  if (eff === "final_act") return 1.5;
+  if ((eff === "hunt_cut" || eff === "trap_strike") && b.enemy.statuses.trap) return 1.5;
+  return 1;
+}
+/** Случайный эффект контрудара: кровотечение, яд, обморожение, горение или проклятье (иммунитеты действуют). */
+function duelistRandomEffect(b: BattleState) {
+  if (b.enemy.hp <= 0) return;
+  const key = DUEL_RANDOM_EFFECTS[Math.floor(Math.random() * DUEL_RANDOM_EFFECTS.length)];
+  const rounds = 2 + (skOn(b, "artist_p6") ? skv(b, "artist_p6", "rounds") : 0);
+  applyEnemyStatus(b, key, rounds, skillDotTick(key, b.p.level, b.enemy.maxHp));
+  push(b, `Случайный эффект: ${DUEL_RANDOM_LABELS[key]} на ${rounds} р.`, "p");
+}
+/** Перехват хода: герой ходит ещё раз сразу после текущего действия; не чаще одного раза за раунд. */
+function duelistIntercept(b: BattleState) {
+  if (skc(b, "interceptRound") === b.round) return;
+  sks(b, "interceptRound", b.round);
+  b.queue.splice(b.idx + 1, 0, "p");
+  push(b, "Перехват: герой получает внеочередной ход.", "p");
+}
+/** Множитель контрудара: Ритм (P1), Афиша (P2), Программа (N2, первая в раунде), Сильный ответ (P1 Мастера). */
+function counterDamageMult(b: BattleState): number {
+  if (!isDuelist(b)) return 1;
+  let m = 1;
+  if (skOn(b, "artist_p1")) m *= 1 + (comboStacks(b) * skv(b, "artist_p1", "pct")) / 100;
+  if (skOn(b, "artist_p2")) m *= 1 + (comboKindsNow(b) * skv(b, "artist_p2", "pct")) / 100;
+  if (skOn(b, "artist_n2") && skc(b, "counterRound") !== b.round) {
+    m *= 1 + skv(b, "artist_n2", "pct") / 100;
+    sks(b, "counterRound", b.round);
+  }
+  if (skOn(b, "duel_master_p1")) m *= 1 + skv(b, "duel_master_p1", "pct") / 100;
+  return m;
+}
+/** Эффекты удачной (или любой) контратаки Дуэлянта: ловушка, раскол, стаки, случайный эффект, перехват. */
+function duelistCounterFx(b: BattleState, dealt: number) {
+  if (!isDuelist(b) || b.p.hp <= 0) return;
+  if (skOn(b, "hunter_p1")) setTrap(b);
+  if (skOn(b, "duel_master_p3") && b.enemy.hp > 0) applyEnemyBreak(b, skv(b, "duel_master_p3", "armor"), 0, 2, "Раскол-шаг");
+  if (skOn(b, "artist_p3") && dealt > 0 && Math.random() < skv(b, "artist_p3", "chance") / 100) addCombo(b);
+  if (skOn(b, "artist_p5") && b.enemy.hp > 0 && Math.random() < skv(b, "artist_p5", "chance") / 100) duelistRandomEffect(b);
+  if (skOn(b, "duel_master_p5") && dealt > 0 && Math.random() < skv(b, "duel_master_p5", "chance") / 100) duelistIntercept(b);
 }
 
 /** Раскол брони врага: плоское снижение на раунды. Босс не поддаётся, как и прежний раскол. */
@@ -1957,9 +2052,9 @@ export function techniqueBonusNow(b: BattleState, ws: WeaponSkillDef): number {
     bonus = Math.round(bonus * (1 + Math.min(cap, Math.min(10, Math.floor(enemyMissingRatio(b) * 10)) * techValue(ws, 0.06, 100))));
   }
   if (eff === "debuff_damage") {
-    /* Теневой захват: +10% за негативный эффект на враге; в дереве стаки комбо тоже считаются; потолок — Потолок тени. */
-    const stacks = enemyDebuffCount(b) + (skOn(b, "shade_tech") ? comboStacks(b) : 0);
-    const cap = skOn(b, "shade_up") ? skv(b, "shade_up", "cap") / 100 : 0.4;
+    /* Теневой захват: +10% за негативный эффект на враге, до 40%. */
+    const stacks = enemyDebuffCount(b);
+    const cap = 0.4;
     bonus = Math.round(bonus * (1 + Math.min(cap, stacks * techValue(ws, 0.10, 100))));
   }
   if (eff === "first_strike" && b.round <= FIRST_STRIKE_ROUNDS) bonus = Math.round(bonus * techValue(ws, 2, 100));
@@ -1994,10 +2089,6 @@ export function weaponTechniqueBonus(stat: number, scaleMult: number, skillScale
 const FIRST_STRIKE_ROUNDS = 2;
 /** Метка смерти (приём): крит гарантирован в первые 2 раунда. */
 const DEATH_MARK_ROUNDS = 2;
-/** Выжидание: первый удар раунда, если в прошлом раунде героя не было атаки. */
-function waitOpen(b: BattleState): boolean {
-  return skOn(b, "wait_passive") && (b.p.skillState.lastAttack ?? -9) !== b.round - 1 && skc(b, "waitRound") !== b.round;
-}
 /** Доля брони в уроне приёма: Ответ бастиона (50%), Приговор лат (75%). */
 function armorShareNow(_b: BattleState, ws: WeaponSkillDef): number {
   if (ws.id === "bulwark_verdict") return 0.75;
@@ -2425,6 +2516,8 @@ const COMBO_KIND_ITEM = 8;
 const COMBO_KIND_SPECIAL = 16;
 /** Число ударов связок (T1–T4): каждый удар — обычный, без бонуса приёма. */
 const COMBO_TECH_HITS: Record<string, number> = { combo_link: 2, combo_double: 2, combo_triple: 3, combo_storm: 4 };
+/** Дуэлянт (Артист): число ударов приёма; не «Multi» — бонус приёма на каждый удар. */
+const DUEL_TECH_HITS: Record<string, number> = { blade_dance: 3, cross_strike: 2, grand_finale: 3 };
 
 /** Связки: каждый удар — отдельный тип действия. Приём даёт свой тип; здесь — дополнительные типы ударов связки. */
 const COMBO_TECH_KINDS: Record<string, number> = {
@@ -2432,6 +2525,8 @@ const COMBO_TECH_KINDS: Record<string, number> = {
   combo_double: COMBO_KIND_STRIKE | COMBO_KIND_GUARD,
   combo_triple: COMBO_KIND_STRIKE | COMBO_KIND_SPECIAL,
   combo_storm: COMBO_KIND_STRIKE | COMBO_KIND_SPECIAL | COMBO_KIND_GUARD,
+  /* Танец клинков (Артист T2): три удара — приём, удар и особое, три разных типа в комбо. */
+  blade_dance: COMBO_KIND_STRIKE | COMBO_KIND_SPECIAL,
 };
 
 /** Тип действия для комбо: удар, приём, защита, предмет, особое. Конец хода и бегство не считаются. */
@@ -2476,6 +2571,13 @@ function comboCommit(b: BattleState, a: PlayerAction) {
     if (gain > 0) {
       b.p.stamina += gain;
       push(b, `Перестановка: +${gain} выносливости за новое действие.`, "p");
+    }
+  }
+  if (isNew && popcountKinds(mask) >= 1 && skOn(b, "artist_p4")) {
+    const gain = Math.min(b.p.staminaMax - b.p.stamina, skv(b, "artist_p4", "stam"));
+    if (gain > 0) {
+      b.p.stamina += gain;
+      push(b, `Смена ролей: +${gain} выносливости.`, "p");
     }
   }
   sks(b, "comboMask", mask | kind | extra);
@@ -2718,8 +2820,6 @@ function applyEnemyStatus(
     const prev = wasActive ? (b.enemy.statuses[stackKey] ?? 1) : 0;
     b.enemy.statuses[stackKey] = prev + 1;
   }
-  /* Тень на ране: каждый новый негативный эффект на враге даёт стак комбо, до предела пассива. */
-  if (!wasActive && skOn(b, "shade_passive") && comboStacks(b) < skv(b, "shade_passive", "max")) addCombo(b);
   if (key in ENEMY_TICK_KEY) enemyFirstTick(b, key as keyof typeof ENEMY_TICK_KEY);
 }
 /** Свойства оружия, которые срабатывают прямо от удара: кровотечение, яд, раскол. */
@@ -3280,10 +3380,6 @@ function calcWeaponRoll(
     const brandTwice = opts.tech === "curse_brand" && skOn(b, "brand_tech") ? 2 : 1;
     damageMult += (skv(b, "brand_passive", "pct") / 100) * brandTwice;
   }
-  if ((opts.opening || opts.counter) && !opts.preview && waitOpen(b)) {
-    damageMult += skv(b, "wait_passive", "bonus") / 100;
-    sks(b, "waitRound", b.round);
-  }
   const armorBonus = effectPower(b, "armor_damage") / 100 + (hasPassive(b, "arch_bulwark_10") ? 0.5 : 0);
   if (armorBonus > 0) d += Math.round(b.p.armor * armorBonus);
   if (b.round <= 2) {
@@ -3294,6 +3390,13 @@ function calcWeaponRoll(
   damageMult += (effectPower(b, "debuff_damage") / 100) * Math.min(4, debuffs);
   if (opts.skill) damageMult *= skillDamageMult(b);
 
+  /* Охотник: двуручное оружие — P2 на урон, N2 на приёмы; ловушка (P1) — бонус следующего удара героя. */
+  if (twoHandedNow(b) && skOn(b, "hunter_p2")) damageMult += skv(b, "hunter_p2", "pct") / 100;
+  if (twoHandedNow(b) && opts.skill && skOn(b, "hunter_n2")) damageMult += skv(b, "hunter_n2", "pct") / 100;
+  if (!opts.preview && !opts.counter && skc(b, "trapNextPct") > 0) {
+    damageMult += skc(b, "trapNextPct") / 100;
+    sks(b, "trapNextPct", 0);
+  }
   d *= damageMult;
   /* Слабость вампира режет обычные атаки; приёмы считаются отдельно и её не получают. */
   if (!opts.skill && (b.p.statuses.weakness ?? 0) > 0) d *= weaknessMult(b.p.statuses.weakness ?? 0);
@@ -3312,10 +3415,18 @@ function calcWeaponRoll(
   if (b.round <= 1 && hasPassive(b, "arch_assassin_5")) combatCrit.push(0.25);
   if (b.round <= 2 && hasGearPassive(b, "assassin_shadow")) combatCrit.push(passivePower(b, "assassin_shadow", "crit") / 100);
   if (b.p.statuses.quickblade > 0) combatCrit.push(0.25);
+  if (isDuelist(b) && skOn(b, "duel_master_p2")) combatCrit.push(skv(b, "duel_master_p2", "pct") / 100);
+  if (isDuelist(b) && opts.tech === "precise_lunge") combatCrit.push(0.2);
+  if (!opts.preview && !opts.skill && !opts.counter && isDuelist(b)) {
+    if (skOn(b, "hunter_p3") && Math.random() < skv(b, "hunter_p3", "chance") / 100) setTrap(b);
+    if (twoHandedNow(b) && skOn(b, "hunter_p4")) sks(b, "huntArmor", skv(b, "hunter_p4", "armor"));
+  }
   const critChance = combatChance(b.p.chanceLayers.crit, combatCrit);
   let critMult = b.p.critDamage;
   /* Меткий удар (Скрытый убийца, P2): урон крита +%. */
   if (skOn(b, "unseen_p2")) critMult += skv(b, "unseen_p2", "pct") / 100;
+  if (isDuelist(b) && skOn(b, "duel_master_n2")) critMult += skv(b, "duel_master_n2", "pct") / 100;
+  if (isDuelist(b) && opts.counter && skOn(b, "duel_master_n1")) critMult += skv(b, "duel_master_n1", "pct") / 100;
   if (b.round <= 1 && hasPassive(b, "arch_assassin_5")) critMult += 0.5;
   if (b.round <= 2 && hasGearPassive(b, "assassin_shadow")) critMult += passivePower(b, "assassin_shadow", "critMult") / 100;
   if (b.p.statuses.quickblade > 0) critMult += 0.5;
@@ -3324,6 +3435,13 @@ function calcWeaponRoll(
   if (!opts.preview && (forceCrit || (critChance > 0 && Math.random() < critChance))) {
     d *= critMult;
     crit = true;
+    if (isDuelist(b) && skOn(b, "duel_master_p4")) {
+      const gain = Math.min(b.p.staminaMax - b.p.stamina, skv(b, "duel_master_p4", "stam"));
+      if (gain > 0) {
+        b.p.stamina += gain;
+        push(b, `Холодный расчёт: +${gain} выносливости.`, "p");
+      }
+    }
     /* Затаённая сила (Скрытый убийца, P6): первый крит после «Второго дыхания тьмы» сильнее. */
     if (skc(b, "breathFresh") > 0) {
       if (skOn(b, "unseen_p6")) d *= 1 + skv(b, "unseen_p6", "pct") / 100;
@@ -3967,7 +4085,7 @@ export function playerArmorNow(b: BattleState): number {
   const base = Math.max(0, b.p.armor + b.p.statuses.tempArmor + (b.p.statuses.ironTonic > 0 ? 4 : 0) - b.p.statuses.sundered - (b.p.statuses.rot ?? 0) + skc(b, "wallGrow"));
   const withPrep = base + ((b.p.statuses.prepRounds ?? 0) > 0 ? 25 : 0);
   const walled = (b.p.statuses.wallRounds ?? 0) > 0 ? Math.round(withPrep * 1.25) : withPrep;
-  return b.p.guard ? walled + GUARD_ARMOR_FLAT : walled;
+  return (b.p.guard ? walled + GUARD_ARMOR_FLAT : walled) + skc(b, "huntArmor");
 }
 
 /** false означает, что враг промахнулся: побочные эффекты атаки тоже не срабатывают. */
@@ -4248,9 +4366,11 @@ export function incoming(
   const counterChance = Math.min(1, effectPower(b, "counter") / 100 + passivePower(b, "dance", "counter") / 100 + passivePower(b, "duelist_phantom", "counter") / 100 +
     (hasPassive(b, "arch_assassin_10") ? 0.10 : 0) + (isDuelist(b) && hasPassive(b, "arch_duelist_5") ? 0.10 : 0));
   if (b.p.hp > 0 && b.enemy.hp > 0 && counterChance > 0 && Math.random() < counterChance) {
-    const { d: cd, crit: cc } = calcWeaponRoll(b, 0.6);
+    const { d: cd0, crit: cc } = calcWeaponRoll(b, 0.6, 0, isDuelist(b) ? { counter: true } : {});
+    const cd = Math.round(cd0 * counterDamageMult(b));
     const dealt = duelistCounterHit(b, cd, ` [Контратака]${critTag(cc)}`);
     comboOnCounter(b, dealt);
+    duelistCounterFx(b, dealt);
     applyVamp(b, dealt, 0, "weapon");
   }
   /* Выпад и Копьё вперёд: ответ на первые физические удары врага. */
@@ -4604,6 +4724,14 @@ function beginTurn(b: BattleState) {
   if (side === "p") {
     /* Второе дыхание тьмы (Скрытый убийца, P5): прошлый ход закончен с выносливостью 0 и комбо из двух и более разных действий —
        в этом ходу восстанавливается доля макс. выносливости. Проверка до сброса комбо и до Передышки. */
+    /* Лёгкая рука (Артист, N1): каждый стак комбо восстанавливает выносливость в начале хода. */
+    if (isDuelist(b) && skOn(b, "artist_n1") && comboStacks(b) > 0) {
+      const gain = Math.min(b.p.staminaMax - b.p.stamina, comboStacks(b) * skv(b, "artist_n1", "stam"));
+      if (gain > 0) {
+        b.p.stamina += gain;
+        push(b, `Лёгкая рука: +${gain} выносливости.`, "p");
+      }
+    }
     if (skOn(b, "unseen_p5") && b.p.stamina === 0 && popcountKinds(skc(b, "comboMask")) >= 2) {
       const gain = Math.min(b.p.staminaMax, Math.round((b.p.staminaMax * skv(b, "unseen_p5", "pct")) / 100));
       b.p.stamina = gain;
@@ -4612,6 +4740,7 @@ function beginTurn(b: BattleState) {
     }
     /* Тайник ассасина (P7): расходники +25% только в том ходу, где использован. */
     sks(b, "stashTurn", 0);
+    sks(b, "huntArmor", 0);
     /* Навыки: что было в прошлом ходу героя. */
     sks(b, "prevAttack", skc(b, "turnAttacked"));
     sks(b, "turnAttacked", 0);
@@ -5280,11 +5409,19 @@ function runArchetypeSpecial(b: BattleState, arch: ArchetypeId) {
 }
 
 /** Ответный залп: контратака по врагу, затем раскол брони −3 на 2 раунда. */
-function duelistCounterVolley(b: BattleState) {
-  const { d, crit } = calcWeaponRoll(b, 0.6);
-  const dealt = duelistCounterHit(b, d, ` [Ответный залп]${critTag(crit)}`);
+function duelistCounterVolley(b: BattleState, repeat = false) {
+  const { d, crit } = calcWeaponRoll(b, 0.6, 0, { counter: true });
+  const dealt = duelistCounterHit(b, Math.round(d * counterDamageMult(b)), ` [Ответный залп]${critTag(crit)}`);
   comboOnCounter(b, dealt);
+  duelistCounterFx(b, dealt);
   applyEnemyBreak(b, 3, 0, 2, "Ответный залп");
+  /* P7 каждой ветки: Охотник — ловушка; Артист — случайный эффект и повтор при трёх типах; Мастер — перехват. */
+  if (skOn(b, "hunter_p7")) setTrap(b);
+  if (skOn(b, "artist_p7") && b.enemy.hp > 0) {
+    duelistRandomEffect(b);
+    if (!repeat && comboKindsNow(b) >= 3 && b.enemy.hp > 0) duelistCounterVolley(b, true);
+  }
+  if (skOn(b, "duel_master_p7") && b.p.hp > 0) duelistIntercept(b);
 }
 
 /**
@@ -5522,6 +5659,10 @@ function canKeepActing(b: BattleState): boolean {
 
 export function playerAct(b0: BattleState, a: PlayerAction): BattleState {
   if (b0.over || b0.queue[b0.idx] !== "p") return b0;
+  if (a.type === "trap_pick") {
+    const index = Math.max(0, Math.min(TRAP_KINDS.length - 1, Math.floor(a.index)));
+    return { ...b0, p: { ...b0.p, skillState: { ...b0.p.skillState, trapPick: index } } };
+  }
   const b = { ...b0, flashes: [] };
   if (b.p.statuses.stunAp > 0) return skipStunnedTurn(b);
   /* Кобольд-рудокоп: любое действие героя — шум, он злится и бьёт сильнее на свой уровень. */
@@ -5714,7 +5855,7 @@ function actInternal(b0: BattleState, a: PlayerAction, takeTurn: boolean): Battl
         if (!battleItemAvailable(b, "throwing_knife")) return err("Нужен метательный кинжал в сумке или созданный в бою.");
       }
       const trueDamage = eff === "pierce" || eff === "chill" || eff === "leech" || eff === "skill_leech";
-      const hits = COMBO_TECH_HITS[eff ?? ""] ?? (eff === "double_attack" ? scaleIntegerByLevel(2, ws.level ?? 1) : eff === "double_cut" || eff === "berserk_vortex" || eff === "elemental_pair" ? 2 : NO_ATTACK_EFFECTS.has(eff ?? "") ? 0 : eff === "execution_dark" && b.enemy.hp < b.enemy.maxHp * 0.5 ? 2 : 1);
+      const hits = DUEL_TECH_HITS[eff ?? ""] ?? COMBO_TECH_HITS[eff ?? ""] ?? (eff === "double_attack" ? scaleIntegerByLevel(2, ws.level ?? 1) : eff === "double_cut" || eff === "berserk_vortex" || eff === "elemental_pair" ? 2 : NO_ATTACK_EFFECTS.has(eff ?? "") ? 0 : eff === "execution_dark" && b.enemy.hp < b.enemy.maxHp * 0.5 ? 2 : 1);
       /* Кровавый путь: Клятва крови даёт атаке +25% на 3 хода (включая этот приём); Призыв пакта — +2 концентрации (−1 за приём компенсирует adjustConcentration). */
       if (eff === "blood_oath") {
         b.p.statuses.bloodOathTurns = 3;
@@ -5782,14 +5923,20 @@ function actInternal(b0: BattleState, a: PlayerAction, takeTurn: boolean): Battl
         const acidMult = (eff === "acid_spit" || eff === "deadly_cocktail") && skOn(b, "toxin_p2") ? 1 + skv(b, "toxin_p2", "pct") / 100 : 1;
         const lungeMult = eff === "veiled_lunge" && comboKindsNow(b) >= 3 ? 2 : 1;
         const oathMult = (b.p.statuses.bloodOathTurns ?? 0) > 0 ? 1.25 : 1;
-        const d = Math.round(rolled.d * furyMult * drainedMult * oathMult * acidMult * lungeMult * (executeNow ? 1.5 : 1) * (halfAttack || sledgeMiss ? 0.5 : 1) * techniqueExtraMultNow(b, ws, chargeBefore));
+        const d = Math.round(rolled.d * furyMult * drainedMult * oathMult * acidMult * lungeMult * (executeNow ? 1.5 : 1) * (halfAttack || sledgeMiss ? 0.5 : 1) * techniqueExtraMultNow(b, ws, chargeBefore) * duelistTechMult(b, eff));
         /* Пробивающие приёмы (пронзить, холод, высасывание) — магические удары, но вампиризм считают физическим. */
         const hitKind = techniqueHitKind({ magic: ws.magic, effect: eff });
         const tag = ` [Приём: ${ws.name}${crit ? ", КРИТ!" : ""}${hits > 1 ? ` ${i + 1}/${hits}` : ""}]`;
         let dealt: number;
         /* Магическая часть удара (Смертельный коктейль): вампиризм считается магическим. */
         let magicVamp = 0;
-        if (bloodDrain) {
+        if (isDuelist(b) && (eff === "final_act" || (eff === "cross_strike" && i === 1))) {
+          /* Контрудар приёма: урон контратаки, эффекты контратаки (Финальный номер — гарантированный случайный эффект). */
+          dealt = duelistCounterHit(b, Math.round(d * counterDamageMult(b)), tag);
+          comboOnCounter(b, dealt);
+          duelistCounterFx(b, dealt);
+          if (eff === "final_act" && b.enemy.hp > 0) duelistRandomEffect(b);
+        } else if (bloodDrain) {
           /* Отток пакта: физическая часть проходит сквозь броню, магическая — отдельным ударом. */
           const magicPart = Math.round(d * magicShare);
           b.p.statuses.ignoreArmorNow = 1;
@@ -5816,6 +5963,11 @@ function actInternal(b0: BattleState, a: PlayerAction, takeTurn: boolean): Battl
           dealt = hitEnemy(b, d, hitKind, tag, true);
         }
         dealtTotal += dealt;
+      /* Коронный выход (Артист, T4): каждый удар даёт стак комбо и случайный эффект. */
+      if (isDuelist(b) && eff === "grand_finale" && b.enemy.hp > 0) {
+        addCombo(b);
+        duelistRandomEffect(b);
+      }
         applyVamp(b, dealt - magicVamp, 0, "weapon", trueDamage ? "phys" : hitKind);
         if (magicVamp > 0) applyVamp(b, magicVamp, 0, "weapon", "magic");
         unseenOnCrit(b, crit);
@@ -5858,10 +6010,6 @@ function actInternal(b0: BattleState, a: PlayerAction, takeTurn: boolean): Battl
       if (skOn(b, "berserk_n2") && dealtTotal > 0 && b.enemy.hp > 0) {
         applyEnemyStatus(b, "bleed", skv(b, "berserk_n2", "rounds"), skillDotTick("bleed", b.p.level, b.enemy.maxHp));
       }
-      if (ws.id === "shadow_snare" && skOn(b, "shade_fx") && b.enemy.hp > 0 && Math.random() < skv(b, "shade_fx", "chance") / 100) {
-        b.enemy.statuses.stunAp = Math.min(4, b.enemy.statuses.stunAp + 1);
-        push(b, `Оглушающий захват: ${b.enemy.def.name} оглушён на ход.`, "p");
-      }
 
       /* Кислотный ожог (Мастер ядов, N2): кислотный удар снижает броню врага на 2 раунда. */
       if ((eff === "acid_spit" || eff === "deadly_cocktail") && dealtTotal > 0 && b.enemy.hp > 0 && skOn(b, "toxin_n2")) {
@@ -5871,11 +6019,7 @@ function actInternal(b0: BattleState, a: PlayerAction, takeTurn: boolean): Battl
         applyEnemyStatus(b, "bleed", techValue(ws, 3), skillDotTick("bleed", b.p.level, b.enemy.maxHp));
         push(b, `${b.enemy.def.name} истекает кровью (${b.enemy.statuses.bleed} раундов).`, "p");
       } else if (eff === "poison") {
-        const wasPoisoned = b.enemy.statuses.poison > 0;
-        /* Ядовитая цепь: Усиление добавляет долю макс. ОЗ врага за ход; Продление — срок при повторе. */
-        const chainTick = skOn(b, "venom_up") ? Math.round((b.enemy.maxHp * skv(b, "venom_up", "pct")) / 100) : 0;
-        applyEnemyStatus(b, "poison", toxinRounds(b, techValue(ws, 3)), skillDotTick("poison", b.p.level, b.enemy.maxHp) + chainTick);
-        if (wasPoisoned && skOn(b, "venom_tech")) b.enemy.statuses.poison += skv(b, "venom_tech", "ext");
+        applyEnemyStatus(b, "poison", toxinRounds(b, techValue(ws, 3)), skillDotTick("poison", b.p.level, b.enemy.maxHp));
         push(b, `${b.enemy.def.name} отравлен на ${b.enemy.statuses.poison} раунда.`, "p");
       } else if (eff === "deadly_cocktail") {
         /* Смертельный коктейль (Мастер ядов, T4): яд на врага на 2 раунда. */
@@ -5970,11 +6114,23 @@ function actInternal(b0: BattleState, a: PlayerAction, takeTurn: boolean): Battl
           const dealt = hitEnemy(b, cd, "phys", ` [Встречный выпад]${critTag(cc)}`);
           comboOnCounter(b, dealt);
           push(b, "Встречный выпад: враг атаковал в прошлом раунде — ответный удар.", "p");
-          /* Контратака оглушает врага с шансом (Оглушающая контра). */
-          if (skOn(b, "wait_fx") && b.enemy.hp > 0 && Math.random() < skv(b, "wait_fx", "chance") / 100) {
-            b.enemy.statuses.stunAp = Math.min(4, b.enemy.statuses.stunAp + 1);
-            push(b, `${b.enemy.def.name} оглушён контратакой и потеряет ход.`, "p");
-          }
+        }
+      } else if (eff === "hunt_snare") {
+        setTrap(b);
+      } else if (eff === "trap_strike") {
+        springTrap(b, "удар в западню");
+      } else if (eff === "hunt_trap") {
+        setTrap(b);
+        springTrap(b, "охотничий капкан", b.enemy.hp < b.enemy.maxHp * 0.5 ? 2 : 1);
+      } else if (eff === "split_blow") {
+        applyEnemyBreak(b, 3, 0, 2, "Раскол");
+      } else if (eff === "master_strike") {
+        if (b.enemy.hp > 0) {
+          const { d: cd, crit: cc } = calcWeaponRoll(b, 0.6, 0, { counter: true, forceCrit: true });
+          const dealtC = duelistCounterHit(b, Math.round(cd * counterDamageMult(b)), ` [Удар мастера]${critTag(cc)}`);
+          comboOnCounter(b, dealtC);
+          duelistCounterFx(b, dealtC);
+          applyEnemyBreak(b, 3, 0, 2, "Удар мастера");
         }
       } else if (eff === "curse_brand") {
         /* Печать: проклятие и холод на срок приёма (Глубокая печать — дольше); Обморожение может заставить врага пропустить ход. */
@@ -6045,11 +6201,10 @@ function actInternal(b0: BattleState, a: PlayerAction, takeTurn: boolean): Battl
           if (heal > 0) push(b, `Печать пакта: +${heal} здоровья.`, "p");
         }
       }
-      /* Быстрый выпад (Выжидание): контратака без перезарядки; «Эхо» из пассивов — случайно. */
-      const freeCounter = eff === "counter_thrust" && skOn(b, "wait_up");
-      const noCd = freeCounter || (hasPassive(b, "echo") && Math.random() < 0.35);
+      /* «Эхо» из пассивов: приём иногда не уходит на перезарядку. */
+      const noCd = hasPassive(b, "echo") && Math.random() < 0.35;
       if (noCd) {
-        push(b, freeCounter ? "Быстрый выпад: перезарядки нет!" : "Приём не ушёл на перезарядку!", "p");
+        push(b, "Приём не ушёл на перезарядку!", "p");
       } else {
         let cd = skillCdAfterUse(b, ws.cooldown);
         /* Тень за спиной с оставшимися зарядами перезарядки не получает. */
@@ -7449,12 +7604,6 @@ export function enemyStep(b0: BattleState): BattleState {
     advance(b);
     return b;
   }
-  /* Паралич яда (Яд на клинке): отравленный враг может пропустить свой ход. */
-  if (e.statuses.poison > 0 && skOn(b, "venom_fx") && Math.random() < skv(b, "venom_fx", "chance") / 100) {
-    push(b, `${e.def.name} скован ядом и пропускает ход.`, "p");
-    advance(b);
-    return b;
-  }
   /* Целебный дождь: один ход врага пропущен. */
   if ((e.statuses.skipTurn ?? 0) > 0) {
     e.statuses.skipTurn = 0;
@@ -7528,6 +7677,9 @@ export function enemyStep(b0: BattleState): BattleState {
   /* Объявленный ход выполняется, только если он всё ещё доступен; иначе ход выбирается заново. */
   /* Тупая хитрость: в ход после замаха огр бьёт или кидает камень, без выбора. */
   const move = planEnemyMove(b);
+  /* Ловушка Охотника срабатывает на действие врага выбранного типа, до его удара. */
+  if (b.enemy.statuses.trap && trapMatches(b.enemy.statuses.trap, move)) springTrap(b, `${e.def.name} начинает ход`);
+  if (b.over) return b;
   e.announced = null;
   /* Стойка защиты — предыдущий ход врага. */
   const fromGuard = e.lastMove === "guard";
