@@ -3,7 +3,8 @@ import { EffectsTab, InfoTag, SummaryTabs, chipEntries, roman, type SummaryTab }
 import { EffectChips } from "../../components/EffectChips";
 import { PlayerPortrait } from "../../components/PlayerPortrait";
 import { biomeStyle } from "../../components/BiomeLabel";
-import { Btn, Meter, Tag } from "../../components/ui";
+import { Btn, Meter, Modal, Tag } from "../../components/ui";
+import { DamageTypeTag } from "../../components/DamageTypeIcon";
 import { ActionTipBody, HoverTip, concText, floatColor, floatText, type FloatNumber } from "../../components/DamageTip";
 import { ARCHETYPES } from "../../game/archetypes";
 import { ATTACK_KIND_META, ATTACK_KINDS, MAX_CONCENTRATION, SPECIAL_CONCENTRATION, type AttackKind } from "../../game/battle";
@@ -116,10 +117,9 @@ function fighterRows(f: DuelFighter): { label: string; value: string }[] {
     { label: "Крит", value: `${pct(f.crit)} ×${f.critDamage.toFixed(1)}` },
     { label: "Броня", value: `${f.armor}${f.guard ? ` +${DUEL_GUARD_ARMOR}` : ""}` },
     { label: "Уклонение", value: pct(f.evade) },
-    { label: "Ходов за ход", value: `${f.ap}` },
     { label: "Выносливость", value: `${f.stamina}/${f.staminaMax}` },
     { label: "Концентрация", value: `${f.concentration}/${MAX_CONCENTRATION}` },
-    { label: "Приём", value: f.skill ? (f.cooldown > 0 ? `${f.skill.name}, ${f.cooldown} р.` : f.skill.name) : "нет" },
+    { label: "Приёмы", value: f.skills.length ? f.skills.map((x) => x.name).join(", ") : "нет" },
     { label: "Интеллект", value: `${f.intStat}` },
     { label: "Зелья", value: `${f.potions}` },
   ];
@@ -286,12 +286,12 @@ function FoeCard({
               title="Оружие соперника"
               lines={f.hands.map((h) => `${h.name}: урон ${h.lo}–${h.hi}, выносливость ${h.cost}`)}
             />
-            {f.skill && (
+            {f.skills.length > 0 && (
               <InfoTag
                 tone="verd"
-                label={`Приём «${f.skill.name}»`}
-                title="Приём оружия"
-                lines={[`Требует Интеллект ${f.skill.intReq}`, `Перезарядка ${f.skill.cooldown} р.`]}
+                label={`Приёмов: ${f.skills.length}`}
+                title="Приёмы соперника"
+                lines={f.skills.map((x) => `${x.name}: ИНТ ${x.intReq}, перезарядка ${x.cooldown} р.`)}
               />
             )}
           </div>
@@ -324,6 +324,43 @@ export interface DuelSource {
   act: (action: DuelAction) => Promise<DuelDetail>;
 }
 
+/** Строка предмета в сумке: название, количество, стоимость и подсказка, как в бою. */
+function BagRow({
+  name,
+  count,
+  cost,
+  block,
+  busy,
+  onUse,
+  tip,
+}: {
+  name: string;
+  count: number;
+  cost: number;
+  block: string | null;
+  busy: boolean;
+  onUse: () => void;
+  tip: ReactNode;
+}) {
+  return (
+    <HoverTip tip={tip}>
+      <button
+        disabled={!!block || busy}
+        onClick={onUse}
+        className="flex w-full items-center justify-between gap-3 border border-line bg-slab2 px-3 py-2 text-left transition-colors enabled:hover:border-flame enabled:hover:bg-flame/10 disabled:opacity-45"
+      >
+        <span className="font-display text-[1rem] uppercase tracking-[0.1em] text-flamehi">{name}</span>
+        <span className="font-mono text-[0.84rem] text-mute">
+          ×{count} · выносливость {cost}
+        </span>
+      </button>
+    </HoverTip>
+  );
+}
+
+/** Арена на весь экран поверх сообщества, как бой с монстром: не вкладка и не карточка. */
+const ARENA_FRAME = "fixed inset-0 z-[60] flex flex-col overflow-y-auto border-0 bg-soot";
+
 export function DuelRoom({
   online,
   duelId,
@@ -342,6 +379,9 @@ export function DuelRoom({
   const [busy, setBusy] = useState(false);
   const [heroTab, setHeroTab] = useState<SummaryTab>("stats");
   const [foeTab, setFoeTab] = useState<SummaryTab>("stats");
+  const [fleeAsk, setFleeAsk] = useState(false);
+  /* Меню приёмов: список приёмов поверх действий, как в бою. */
+  const [menu, setMenu] = useState<"main" | "skill">("main");
   /* События последнего действия (урон, лечение, промах) — как вспышки в бою; новое действие их заменяет. */
   const [hits, setHits] = useState<DuelHit[]>([]);
   const seenSeq = useRef<number | null>(null);
@@ -367,7 +407,6 @@ export function DuelRoom({
   useSync(load, { live: online.live, scopes: [source?.scope ?? "duel"], ms: 1200, liveMs: 1200 });
 
   const act = async (action: DuelAction) => {
-    if (action.type === "flee" && !window.confirm("Сдаться? Засчитается поражение.")) return;
     setBusy(true);
     try {
       const detail = source ? await source.act(action) : (await online.api.duelAction(duelId, action)).duel;
@@ -382,7 +421,7 @@ export function DuelRoom({
 
   if (!duel) {
     return (
-      <div className="border border-line bg-soot p-4">
+      <div className={ARENA_FRAME + " p-4"}>
         <ErrorBar error={error} />
         <p className="text-[0.94rem] italic text-mute">Загружаем арену…</p>
         <button onClick={onExit} className="mt-2 sc text-mute hover:text-flamehi">назад</button>
@@ -442,7 +481,6 @@ export function DuelRoom({
     );
   };
   const techCost = duelTechniqueCost(my);
-  const techBreak = duelTechniqueBreakdown(my, foe);
   const myName = my.name;
   const foeName = foe.name;
 
@@ -462,7 +500,7 @@ export function DuelRoom({
   );
 
   return (
-    <div className="biome-surface flex flex-col border border-line bg-soot" data-biome="classic" style={biomeStyle("classic")}>
+    <div className={`biome-surface ${ARENA_FRAME}`} data-biome="classic" style={biomeStyle("classic")}>
       {/* ПОЛОСА ДУЭЛИ — заголовок, раунд, статус хода и таймер, как полоса боя */}
       <div className="border-b-2 border-flamedim/50 bg-black/65 px-4 py-3 sm:px-6">
         <div className="mb-2 flex flex-wrap items-end justify-between gap-x-6 gap-y-1">
@@ -487,15 +525,15 @@ export function DuelRoom({
             </button>
           </div>
         </div>
-        {/* ОЧЕРЁДНОСТЬ — как полоса инициативы в бою: чей ход и сколько действий в каждом. */}
+        {/* ОЧЕРЁДНОСТЬ — чей ход сейчас и кто следом. Ход не режется по числу действий: он длится, пока есть выносливость или пока его не передали. */}
         <div className="flex flex-wrap items-stretch gap-2">
-          {duelTurnQueue(state, 6).map((slot, i) => {
-            const mine = slot.side === me;
+          {duelTurnQueue(state, 2).map((side, i) => {
+            const mine = side === me;
             const cur = i === 0;
             return (
               <span
                 key={i}
-                title={`${mine ? "твой ход" : "ход соперника"}: ${slot.ap} ${slot.ap === 1 ? "действие" : "действий"}`}
+                title={mine ? "твой ход" : "ход соперника"}
                 className={`flex shrink-0 flex-col items-center justify-center border-2 px-3 py-1.5 transition-all duration-200 ${
                   mine
                     ? cur
@@ -506,16 +544,14 @@ export function DuelRoom({
                       : "border-rubric/45 bg-rubric/10 text-rubric/90"
                 } ${cur ? "scale-[1.06]" : "opacity-80"}`}
               >
-                <span className="font-mono text-3xl leading-none tab sm:text-4xl">{slot.ap}</span>
-                <span className="mt-1 font-display text-[0.72rem] uppercase tracking-[0.18em]">{mine ? "ты" : "соперник"}</span>
+                <span className="font-display text-[1rem] uppercase tracking-[0.14em]">{mine ? "ты" : foeName}</span>
+                <span className="mt-1 font-display text-[0.7rem] uppercase tracking-[0.18em]">{cur ? "ходит" : "далее"}</span>
               </span>
             );
           })}
           <span className="flex flex-col justify-center self-center px-1 font-mono text-[0.78rem] leading-tight text-mute">
-            <span>
-              ходов за ход: <b className="text-flame">{my.ap}</b>
-            </span>
-            <span className="text-mute/80">число действий = Ловкость</span>
+            <span>ход длится, пока есть выносливость</span>
+            <span className="text-mute/80">или пока не нажат «Пропуск»</span>
           </span>
           <span className="ml-auto flex flex-col justify-center border border-line bg-black/40 px-3 py-1.5 text-right font-mono text-[0.84rem] leading-tight text-mute">
             <span>
@@ -553,30 +589,25 @@ export function DuelRoom({
             </div>
 
             <div className={`mt-2 grid gap-2 ${special ? "grid-cols-2" : "grid-cols-1"}`}>
-              {actionBtn(
-                { type: "technique" },
-                my.skill ? `Приём · ${techCost}` : "Приём",
-                my.skill ? (
+              <HoverTip
+                tip={
                   <ActionTipBody
-                    name={`Приём «${my.skill.name}»`}
-                    desc="Удар оружием с бонусом приёма. Перезаряжается после использования."
-                    direct={techBreak.direct}
-                    procs={techBreak.procs}
-                    note="Без крита и с учётом защиты врага."
-                    lines={[
-                      `Выносливость: ${techCost}`,
-                      concText(-1),
-                      `Перезарядка: ${my.cooldown > 0 ? my.cooldown : my.skill.cooldown} р.`,
-                      `Шанс промахнуться: ${Math.round((1 - duelHitChance(my, foe, "normal")) * 100)}%`,
-                    ]}
-                    block={blockOf({ type: "technique" }) ?? undefined}
+                    name="Приёмы"
+                    desc="Выбери приём из списка. У каждого свой порог Интеллекта, урон и перезарядка."
+                    lines={[`Выносливость: ${techCost}`, concText(-1), "Перезарядка у каждого приёма своя."]}
+                    block={my.skills.length ? undefined : "У героя нет приёмов"}
                   />
-                ) : (
-                  simpleTip({ type: "technique" }, "Приём", "У оружия нет приёма")
-                ),
-                "flame",
-                "w-full",
-              )}
+                }
+              >
+                <Btn
+                  tone={menu === "skill" ? "flame" : "ghost"}
+                  className="w-full"
+                  disabled={busy || my.skills.length === 0}
+                  onClick={() => setMenu((m) => (m === "skill" ? "main" : "skill"))}
+                >
+                  Приёмы · {techCost}
+                </Btn>
+              </HoverTip>
               {special &&
                 actionBtn(
                   { type: "archetype_skill" },
@@ -588,32 +619,111 @@ export function DuelRoom({
             </div>
             {special && <p className="mb-2 mt-1 text-[0.85rem] leading-snug text-mute">{special.desc}</p>}
 
-            <div className="mt-2 grid grid-cols-3 gap-2">
-              {actionBtn({ type: "potion" }, `Зелье · ${my.potions}`, simpleTip({ type: "potion" }, "Зелье", `Лечит ${DUEL_POTION_HEAL} ОЗ.`, [`Выносливость: ${STAMINA_BACKPACK}`, concText(1)]), "ghost", "w-full")}
+            {menu === "skill" && (
+              <div className="mt-3 space-y-2">
+                <div className="flex items-center justify-between">
+                  <span className="sc">Приёмы оружия и навыков</span>
+                  <button className="sc hover:text-flame" onClick={() => setMenu("main")}>
+                    ← назад
+                  </button>
+                </div>
+                <p className="text-sm text-mute">
+                  Концентрация: {my.concentration}/{MAX_CONCENTRATION}. Перезарядка каждого приёма идёт по ходам.
+                </p>
+                <div className="grid max-h-56 gap-2 overflow-y-auto pr-1">
+                  {my.skills.map((sk) => {
+                    const block = blockOf({ type: "technique", id: sk.id });
+                    const cd = my.skillCds[sk.id] ?? 0;
+                    const intOk = my.intStat >= sk.intReq;
+                    const bd = duelTechniqueBreakdown(my, foe, sk);
+                    const hit = bd.direct[0];
+                    return (
+                      <HoverTip
+                        key={sk.id}
+                        tip={
+                          <ActionTipBody
+                            name={`Приём «${sk.name}»`}
+                            desc={`Удар оружием с бонусом приёма. Источник: ${sk.source}.`}
+                            direct={bd.direct}
+                            procs={bd.procs}
+                            note="Без крита и с учётом защиты врага."
+                            lines={[`Выносливость: ${techCost}`, concText(-1), `Перезарядка: ${sk.cooldown} р.`]}
+                            block={block ?? undefined}
+                          />
+                        }
+                      >
+                        <button
+                          disabled={!!block || busy}
+                          onClick={() => {
+                            setMenu("main");
+                            void act({ type: "technique", id: sk.id });
+                          }}
+                          className="flex w-full items-center justify-between gap-3 border border-line bg-slab2 px-3 py-2 text-left transition-colors enabled:hover:border-flame enabled:hover:bg-flame/10 disabled:opacity-45"
+                        >
+                          <span className="flex flex-wrap items-baseline gap-x-2">
+                            <span className="font-display text-[1.02rem] uppercase tracking-[0.1em] text-flamehi">{sk.name}</span>
+                            <span className="font-mono text-[1rem] tab text-verd">
+                              урон {hit ? `${hit.min}–${hit.max}` : "—"}
+                            </span>
+                            <span className="font-mono text-[0.82rem] text-mute">({sk.source})</span>
+                          </span>
+                          <span className={`shrink-0 font-mono text-[0.84rem] ${!intOk ? "text-rubric" : cd > 0 ? "text-mute" : "text-verd"}`}>
+                            {!intOk ? `нужен ИНТ ${sk.intReq}` : cd > 0 ? `перезар. ${cd} р.` : "готово"}
+                          </span>
+                        </button>
+                      </HoverTip>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
+            <div className="mt-2 grid grid-cols-2 gap-2">
               {actionBtn({ type: "guard" }, `Защита · ${STAMINA_GUARD}`, simpleTip({ type: "guard" }, "Защита", `Броня +${DUEL_GUARD_ARMOR} до своего хода. Ход не заканчивается.`, [`Выносливость: ${STAMINA_GUARD}`, concText(2)]), "verd", "w-full")}
               {actionBtn({ type: "pass" }, "Пропуск хода", simpleTip({ type: "pass" }, "Пропуск хода", "Заканчивает ход без действия."), "ghost", "w-full")}
             </div>
-            {my.oils.length > 0 && (
-              <div className="mt-2 grid grid-cols-2 gap-2">
-                {my.oils.map((o) => (
-                  <div key={o.id}>
-                    {actionBtn(
-                      { type: "oil", id: o.id },
-                      `Масло · ${o.name}${o.count > 1 ? ` ×${o.count}` : ""}`,
-                      simpleTip({ type: "oil", id: o.id }, o.name, ITEMS[o.id]?.desc ?? "", [
-                        `Выносливость: ${STAMINA_BACKPACK}`,
-                        concText(1),
-                        `Смазка на ${o.coat} раунда: каждое попадание накладывает ${OIL_NAMES[o.oil].toLowerCase()}.`,
-                      ]),
-                      "flame",
-                      "w-full",
-                    )}
-                  </div>
-                ))}
+
+            {/* СУМКА: зелья и масла — выбери, что использовать. Предмет тратит выносливость, как в дуэли. */}
+            <div className="mt-3 border-t border-line/70 pt-3">
+              <div className="mb-2 flex items-baseline justify-between gap-2">
+                <span className="sc text-flamedim">Сумка</span>
+                <span className="font-mono text-[0.78rem] text-mute">тратит выносливость</span>
               </div>
-            )}
+              <div className="space-y-2">
+                <BagRow
+                  name={ITEMS.potion_s?.name ?? "Зелье"}
+                  count={my.potions}
+                  cost={STAMINA_BACKPACK}
+                  block={blockOf({ type: "potion" })}
+                  busy={busy}
+                  onUse={() => void act({ type: "potion" })}
+                  tip={simpleTip({ type: "potion" }, ITEMS.potion_s?.name ?? "Зелье", `Лечит ${DUEL_POTION_HEAL} ОЗ. ${ITEMS.potion_s?.desc ?? ""}`, [`Выносливость: ${STAMINA_BACKPACK}`, concText(1)])}
+                />
+                {my.oils.map((o) => (
+                  <BagRow
+                    key={o.id}
+                    name={o.name}
+                    count={o.count}
+                    cost={STAMINA_BACKPACK}
+                    block={blockOf({ type: "oil", id: o.id })}
+                    busy={busy}
+                    onUse={() => void act({ type: "oil", id: o.id })}
+                    tip={simpleTip({ type: "oil", id: o.id }, o.name, ITEMS[o.id]?.desc ?? "", [
+                      `Выносливость: ${STAMINA_BACKPACK}`,
+                      concText(1),
+                      `Смазка на ${o.coat} раунда: каждое попадание накладывает ${OIL_NAMES[o.oil].toLowerCase()}.`,
+                    ])}
+                  />
+                ))}
+                {my.potions === 0 && my.oils.length === 0 && <p className="text-xs italic text-mute">В сумке пусто.</p>}
+              </div>
+            </div>
             <div className="mt-2">
-              {actionBtn({ type: "flee" }, "Сдаться", simpleTip({ type: "flee" }, "Сдаться", "Засчитывается поражение. Предметы не теряются."), "ghost", "w-full")}
+              <HoverTip tip={simpleTip({ type: "flee" }, "Сдаться", "Засчитывается поражение в этой дуэли. Предметы не теряются.")}>
+                <Btn tone="danger" className="w-full" disabled={!!blockOf({ type: "flee" }) || busy} onClick={() => setFleeAsk(true)}>
+                  Сдаться
+                </Btn>
+              </HoverTip>
             </div>
             {state.winner && (
               <div className="mt-3 border border-flame/50 bg-flame/10 px-3 py-2 font-display text-[1.05rem] uppercase tracking-[0.08em] text-flamehi">
@@ -621,6 +731,24 @@ export function DuelRoom({
               </div>
             )}
           </div>
+
+          {fleeAsk && !state.winner && (
+            <Modal
+              title="Сдаться в дуэли?"
+              sub="Засчитывается поражение в этой дуэли."
+              onClose={() => setFleeAsk(false)}
+              actions={
+                <>
+                  <Btn tone="danger" onClick={() => { setFleeAsk(false); void act({ type: "flee" }); }}>
+                    Да, сдаться
+                  </Btn>
+                  <Btn onClick={() => setFleeAsk(false)}>Продолжить бой</Btn>
+                </>
+              }
+            >
+              <p className="text-sm leading-relaxed text-parch/90">Предметы и золото не теряются. Соперник побеждает в этой дуэли.</p>
+            </Modal>
+          )}
 
           {/* ХРОНИКА ДУЭЛИ — под действиями, новые сверху, как в бою */}
           <div className="mt-4 border border-line bg-black/45 p-4">
@@ -641,6 +769,7 @@ export function DuelRoom({
                       style={color}
                       className={`border-l-2 pl-2 ${mine ? "border-flamedim text-parch" : theirs ? "border-rubric text-parch/85" : "border-line text-mute italic"}`}
                     >
+                      {type && <DamageTypeTag id={type} size={12} className="mr-1.5" />}
                       {line}
                     </div>
                   );

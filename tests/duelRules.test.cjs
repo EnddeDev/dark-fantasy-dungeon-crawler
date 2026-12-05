@@ -43,7 +43,7 @@ function player(extra = {}) {
 function freshState(pa = {}, pb = {}) {
   const a = duel.fighterFromPlayer("a", player({ name: "Аня", ...pa }));
   const b = duel.fighterFromPlayer("b", player({ name: "Боря", ...pb }));
-  return { id: "r1", a, b, turn: "a", round: 1, apLeft: a.ap, winner: null, log: [], deadline: Date.now() + 20_000, seq: 0 };
+  return { id: "r1", a, b, turn: "a", round: 1, winner: null, log: [], deadline: Date.now() + 20_000, seq: 0 };
 }
 
 test("выносливость: старт — половина максимума, удар тратит сумму ударов по рукам", () => {
@@ -62,7 +62,7 @@ test("выносливость: без её запаса действие отк
   assert.match(duel.duelActionError(s, "a", { type: "attack" }), /выносливост/);
   assert.match(duel.duelActionError(s, "a", { type: "guard" }), /выносливост/);
   const same = duel.duelAction(s, "a", { type: "attack" }, Date.now());
-  assert.equal(same.apLeft, s.apLeft, "отклонённое действие ход не меняет");
+  assert.equal(same.turn, s.turn, "отклонённое действие ход не меняет");
 });
 
 test("мощный удар требует концентрации 1 и тратит её; точный добавляет 1", () => {
@@ -79,10 +79,10 @@ test("приём требует концентрацию 1 и тратит её 
   const pl = player({ level: 5, stats: { str: 2, agi: 9, int: 9 }, armory: [knife], equip: { ...EMPTY_EQUIP, mainHand: knife.uid } });
   const s = { ...freshState(), a: duel.fighterFromPlayer("a", pl) };
   s.a.concentration = 0;
-  assert.ok(s.a.skill, "у ножа есть приём");
-  assert.match(duel.duelActionError(s, "a", { type: "technique" }), /концентрации/);
+  assert.ok(s.a.skills.length, "у ножа есть приём");
+  assert.match(duel.duelActionError(s, "a", { type: "technique", id: s.a.skills[0].id }), /концентрации/);
   s.a.concentration = 1;
-  const used = duel.duelAction(s, "a", { type: "technique" }, Date.now());
+  const used = duel.duelAction(s, "a", { type: "technique", id: s.a.skills[0].id }, Date.now());
   assert.equal(used.a.concentration, 0);
   assert.equal(used.a.stamina, s.a.stamina - duel.duelTechniqueCost(s.a));
 });
@@ -102,16 +102,15 @@ test("защита: +10 брони против того же удара; ход
   const plain = make();
   const guarded = make();
   /* Защищается сторона "b", её ход: в нём защита не заканчивает ход. */
-  const onB = { ...guarded, turn: "b", apLeft: 2 };
+  const onB = { ...guarded, turn: "b" };
   const g = withRandom(0.3, () => duel.duelAction(onB, "b", { type: "guard" }, Date.now()));
   assert.equal(g.turn, "b", "защита не заканчивает ход");
-  assert.equal(g.apLeft, 2, "защита не тратит действие");
-  assert.equal(g.b.stamina, onB.b.stamina - duel.DUEL_GUARD_ARMOR, "защита тратит выносливость");
+    assert.equal(g.b.stamina, onB.b.stamina - duel.DUEL_GUARD_ARMOR, "защита тратит выносливость");
   const again = withRandom(0.3, () => duel.duelAction(g, "b", { type: "guard" }, Date.now()));
   assert.equal(again.b.stamina, g.b.stamina - duel.DUEL_GUARD_ARMOR, "повтор тратит выносливость снова");
 
-  const hitPlain = withRandom(0.3, () => duel.duelAction({ ...plain, turn: "a", apLeft: 1 }, "a", { type: "attack" }, Date.now()));
-  const hitGuard = withRandom(0.3, () => duel.duelAction({ ...plain, turn: "a", apLeft: 1, b: { ...plain.b, guard: true } }, "a", { type: "attack" }, Date.now()));
+  const hitPlain = withRandom(0.3, () => duel.duelAction({ ...plain, turn: "a" }, "a", { type: "attack" }, Date.now()));
+  const hitGuard = withRandom(0.3, () => duel.duelAction({ ...plain, turn: "a", b: { ...plain.b, guard: true } }, "a", { type: "attack" }, Date.now()));
   assert.equal(hitGuard.b.hp - hitPlain.b.hp, 10, "защита даёт +10 брони: урона на 10 меньше");
 });
 
@@ -154,10 +153,10 @@ test("Жертвенный пакт Колдуна: здоровье 50%, неу
   assert.equal(out.a.invulnerable, true);
   assert.ok(out.b.effects.some((e) => e.kind === "drain" && e.source === "a"));
   /* Ход соперника: неуязвимость держит урон. */
-  const hit = withRandom(0.3, () => duel.duelAction({ ...out, turn: "b", apLeft: 1, b: { ...out.b, hit: [30, 30], strFlat: 0, crit: 0, evade: 0 } }, "b", { type: "attack" }, Date.now()));
+  const hit = withRandom(0.3, () => duel.duelAction({ ...out, turn: "b", b: { ...out.b, hit: [30, 30], strFlat: 0, crit: 0, evade: 0 } }, "b", { type: "attack" }, Date.now()));
   assert.equal(hit.a.hp, out.a.hp, "неуязвимость не пропускает урон удара");
   /* Начало хода Колдуна снимает неуязвимость. */
-  const back = duel.duelAction({ ...hit, turn: "b", apLeft: 1 }, "b", { type: "pass" }, Date.now());
+  const back = duel.duelAction({ ...hit, turn: "b" }, "b", { type: "pass" }, Date.now());
   assert.equal(back.turn, "a");
   assert.equal(back.a.invulnerable, false);
 });
@@ -166,7 +165,6 @@ test("иссушение: тик 6% макс. ОЗ врага в начале е
   const s = freshState();
   s.round = 1;
   s.turn = "a";
-  s.apLeft = 1;
   s.b.effects = [{ kind: "drain", name: "Иссушение", rounds: 2, value: 0, source: "a" }];
   s.a.hp = 40;
   s.a.maxHp = 200;
@@ -184,7 +182,6 @@ test("иссушение: тик 6% макс. ОЗ врага в начале е
 test("горение: тик в начале раунда, эффект заканчивается по сроку", () => {
   const s = freshState();
   s.turn = "b";
-  s.apLeft = 1;
   s.a.effects = [{ kind: "burn", name: "Горение", rounds: 1, value: 7, source: "b" }];
   const hp = s.a.hp;
   const out = duel.duelAction(s, "b", { type: "pass" }, Date.now());
