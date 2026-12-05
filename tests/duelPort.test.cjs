@@ -48,20 +48,20 @@ const attack = (s, extra = {}) => withRandom(0.01, () => duel.duelAction(s, "a",
 /* ───────── масло ───────── */
 
 test("масло из сумки попадает в снимок боя; без масла действие отклоняется", () => {
-  const s = duelState({ pa: { bag: { oil_fire_bad: 2 } } });
-  assert.equal(s.a.oils.length, 1);
-  assert.equal(s.a.oils[0].oil, "fire");
-  assert.equal(s.a.oils[0].count, 2);
-  assert.match(duel.duelActionError(s, "a", { type: "oil", id: "нет-такого" }), /нет в сумке/);
-  assert.equal(duel.duelActionError(s, "a", { type: "oil", id: "oil_fire_bad" }), null);
+  const s = duelState({ pa: { bag: { oil_fire_bad: 2 }, pouch: ["oil_fire_bad", null, null, null, null] } });
+  assert.equal(s.a.items.length, 1);
+  assert.equal(s.a.items[0].use.oil, "fire");
+  assert.equal(s.a.items[0].count, 2);
+  assert.match(duel.duelActionError(s, "a", { type: "item", id: "нет-такого" }), /нет в сумке/);
+  assert.equal(duel.duelActionError(s, "a", { type: "item", id: "oil_fire_bad" }), null);
 });
 
 test("смазка: масло расходуется из снимка и накладывает coat на клинок", () => {
-  const s = duelState({ pa: { bag: { oil_fire_bad: 2 } } });
-  const after = duel.duelAction(s, "a", { type: "oil", id: "oil_fire_bad" }, Date.now());
+  const s = duelState({ pa: { bag: { oil_fire_bad: 2 }, pouch: ["oil_fire_bad", null, null, null, null] } });
+  const after = duel.duelAction(s, "a", { type: "item", id: "oil_fire_bad" }, Date.now());
   assert.equal(after.a.coat.oil, "fire");
   assert.equal(after.a.coat.rounds, 3);
-  assert.equal(after.a.oils[0].count, 1, "одна бутылка осталась");
+  assert.equal(after.a.items[0].count, 1, "одна бутылка осталась");
   assert.equal(after.turn, "a", "смазка не заканчивает ход, пока есть выносливость");
   assert.ok(after.log.some((l) => l.includes("смазывает клинок")));
 });
@@ -105,9 +105,9 @@ test("масло усталости снимает выносливость це
   const drain = attack(duelState({ a: { coat: { oil: "drain", power: 0, cut: 0, rounds: 3 } } }));
   assert.ok(drain.b.effects.some((e) => e.kind === "noheal"));
   /* Цель с запретом лечения не лечится зельем. */
-  const blocked = duelState({ b: { hp: 100, potions: 2, effects: [{ kind: "noheal", name: "Иссушение", rounds: 2, value: 0, source: "a" }] } });
-  blocked.b.potions = 2;
-  const potion = duel.duelAction(blocked, "b", { type: "potion" }, Date.now());
+  const blocked = duelState({ b: { hp: 100, effects: [{ kind: "noheal", name: "Иссушение", rounds: 2, value: 0, source: "a" }] } });
+  blocked.b.items = [{ id: "potion_s", name: "Малое зелье лечения", kind: "potion", use: { type: "heal", power: 30 }, count: 2 }];
+  const potion = duel.duelAction(blocked, "b", { type: "item", id: "potion_s" }, Date.now());
   assert.equal(potion.b.hp, 100, "зелье не лечит под запретом");
 });
 
@@ -229,7 +229,7 @@ test("normalizeDuel: старое состояние получает пусты
   delete old.logTypes;
   const fixed = duel.normalizeDuel(old);
   assert.deepEqual(fixed.logTypes, [null, null, null]);
-  assert.deepEqual(fixed.a.oils, []);
+  assert.deepEqual(fixed.a.items, []);
   assert.equal(fixed.a.coat, null);
   assert.deepEqual(fixed.a.procs, {});
 });

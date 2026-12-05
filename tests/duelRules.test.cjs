@@ -33,7 +33,7 @@ function player(extra = {}) {
   return {
     name: "Покоритель", level: 4, xp: 0, statPoints: 0,
     stats: { str: 5, agi: 5, int: 5 }, hp: 100, gold: 0,
-    bag: { potion_s: 2 }, knownRecipes: [], armory: [], passives: [], kills: 0, shopLevel: 1,
+    bag: { potion_s: 2 }, pouch: ["potion_s", null, null, null, null], knownRecipes: [], armory: [], passives: [], kills: 0, shopLevel: 1,
     statuses: { wound: 0, curse: 0, poison: 0 },
     equip: { ...EMPTY_EQUIP },
     ...extra,

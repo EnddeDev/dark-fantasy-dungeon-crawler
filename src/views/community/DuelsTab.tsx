@@ -11,7 +11,6 @@ import { ATTACK_KIND_META, ATTACK_KINDS, MAX_CONCENTRATION, SPECIAL_CONCENTRATIO
 import {
   DUEL_DRAIN_SHARE,
   DUEL_GUARD_ARMOR,
-  DUEL_POTION_HEAL,
   duelActionError,
   duelAttackBreakdown,
   duelAttackCost,
@@ -121,7 +120,7 @@ function fighterRows(f: DuelFighter): { label: string; value: string }[] {
     { label: "Концентрация", value: `${f.concentration}/${MAX_CONCENTRATION}` },
     { label: "Приёмы", value: f.skills.length ? f.skills.map((x) => x.name).join(", ") : "нет" },
     { label: "Интеллект", value: `${f.intStat}` },
-    { label: "Зелья", value: `${f.potions}` },
+    { label: "Сумка", value: f.items.length ? f.items.map((i) => `${i.name} ×${i.count}`).join(", ") : "пусто" },
   ];
 }
 
@@ -683,39 +682,31 @@ export function DuelRoom({
               {actionBtn({ type: "pass" }, "Пропуск хода", simpleTip({ type: "pass" }, "Пропуск хода", "Заканчивает ход без действия."), "ghost", "w-full")}
             </div>
 
-            {/* СУМКА: зелья и масла — выбери, что использовать. Предмет тратит выносливость, как в дуэли. */}
+            {/* СУМКА: все предметы слотов сумки, как в бою. Предмет тратит выносливость; недоступные в дуэли видны с причиной. */}
             <div className="mt-3 border-t border-line/70 pt-3">
               <div className="mb-2 flex items-baseline justify-between gap-2">
                 <span className="sc text-flamedim">Сумка</span>
                 <span className="font-mono text-[0.78rem] text-mute">тратит выносливость</span>
               </div>
               <div className="space-y-2">
-                <BagRow
-                  name={ITEMS.potion_s?.name ?? "Зелье"}
-                  count={my.potions}
-                  cost={STAMINA_BACKPACK}
-                  block={blockOf({ type: "potion" })}
-                  busy={busy}
-                  onUse={() => void act({ type: "potion" })}
-                  tip={simpleTip({ type: "potion" }, ITEMS.potion_s?.name ?? "Зелье", `Лечит ${DUEL_POTION_HEAL} ОЗ. ${ITEMS.potion_s?.desc ?? ""}`, [`Выносливость: ${STAMINA_BACKPACK}`, concText(1)])}
-                />
-                {my.oils.map((o) => (
+                {my.items.map((item) => (
                   <BagRow
-                    key={o.id}
-                    name={o.name}
-                    count={o.count}
+                    key={item.id}
+                    name={item.name}
+                    count={item.count}
                     cost={STAMINA_BACKPACK}
-                    block={blockOf({ type: "oil", id: o.id })}
+                    block={blockOf({ type: "item", id: item.id })}
                     busy={busy}
-                    onUse={() => void act({ type: "oil", id: o.id })}
-                    tip={simpleTip({ type: "oil", id: o.id }, o.name, ITEMS[o.id]?.desc ?? "", [
+                    onUse={() => void act({ type: "item", id: item.id })}
+                    tip={simpleTip({ type: "item", id: item.id }, item.name, ITEMS[item.id]?.desc ?? "", [
                       `Выносливость: ${STAMINA_BACKPACK}`,
                       concText(1),
-                      `Смазка на ${o.coat} раунда: каждое попадание накладывает ${OIL_NAMES[o.oil].toLowerCase()}.`,
                     ])}
                   />
                 ))}
-                {my.potions === 0 && my.oils.length === 0 && <p className="text-xs italic text-mute">В сумке пусто.</p>}
+                {my.items.length === 0 && (
+                  <p className="text-xs italic text-mute">В сумке пусто: положи предметы в слоты сумки до дуэли.</p>
+                )}
               </div>
             </div>
             <div className="mt-2">
