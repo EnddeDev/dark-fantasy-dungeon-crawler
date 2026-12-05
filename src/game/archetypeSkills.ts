@@ -60,78 +60,6 @@ export interface SkillBranchDef {
   nodes: SkillNodeDef[];
 }
 
-interface NodeInit {
-  name: string;
-  desc: string;
-  values?: SkillValues;
-}
-
-interface BranchInit {
-  id: string;
-  archetype: ArchetypeId;
-  name: string;
-  desc: string;
-  passive: NodeInit;
-  tech: NodeInit & { technique: string };
-  up: NodeInit;
-  fx: NodeInit;
-}
-
-function buildBranch(init: BranchInit): SkillBranchDef {
-  const passiveId = `${init.id}_passive`;
-  const techId = `${init.id}_tech`;
-  const make = (
-    kind: SkillNodeKind,
-    n: NodeInit,
-    requires: string | null,
-    technique?: string,
-  ): SkillNodeDef => ({
-    id: `${init.id}_${kind === "passive" ? "passive" : kind === "technique" ? "tech" : kind === "upgrade" ? "up" : "fx"}`,
-    branch: init.id,
-    archetype: init.archetype,
-    kind,
-    name: n.name,
-    desc: n.desc,
-    values: n.values ?? {},
-    maxRank: SKILL_RANK_MAX,
-    requires,
-    ...(technique ? { technique } : {}),
-  });
-  return {
-    id: init.id,
-    archetype: init.archetype,
-    name: init.name,
-    desc: init.desc,
-    nodes: [
-      make("passive", init.passive, null),
-      make("technique", init.tech, passiveId, init.tech.technique),
-      make("upgrade", init.up, techId),
-      make("effect", init.fx, techId),
-    ],
-  };
-}
-
-const BRANCH_INITS: BranchInit[] = [
-  // ── Колдун: скипетр пакта ──
-  {
-    id: "brand", archetype: "warlock", name: "Тёмный отпечаток",
-    desc: "Проклятый враг слабеет от приёмов, печать может заморозить.",
-    passive: { name: "Тёмный отпечаток", desc: "Каждый удар по проклятому врагу +{pct}% урона приёмов.", values: { pct: [2, 3, 4] } },
-    tech: { name: "Печать проклятия", technique: "curse_brand", desc: "Урон оружия + 2,6×ИНТ; проклятие и холод на 3 раунда. Бонус Отпечатка удваивается на этом ударе." },
-    up: { name: "Глубокая печать", desc: "Проклятие {rounds} раунда(ов) (вместо 3).", values: { rounds: [4, 5, 6] } },
-    fx: { name: "Обморожение", desc: "Холод превращается в обморожение: враг пропускает ход с шансом {chance}%.", values: { chance: [10, 15, 20] } },
-  },
-  {
-    id: "vitality", archetype: "warlock", name: "Живучесть",
-    desc: "Когда здоровья мало, приёмы бьют сильнее и реприза лечит больше.",
-    passive: { name: "Живучесть", desc: "При ОЗ ниже 50% урон приёмов +{pct}%.", values: { pct: [5, 8, 10] } },
-    tech: { name: "Реприза души", technique: "soul_reprise", desc: "Урон оружия + 3,4×ИНТ сквозь броню; лечит на 35% урона. Лечение умножается на бонус Живучести." },
-    up: { name: "Скорый отклик", desc: "Откат сокращается на {cd} (вместо 2).", values: { cd: [2, 3, 4] } },
-    fx: { name: "Пакт без платы", desc: "Следующий приём не тратит 3% ОЗ на плату." },
-  },
-
-];
-
 /**
  * Кровавый путь (колдун): три под-ветки сходятся в «Призыве пакта».
  * Порядок узлов — от предка к потомку (миграция и сброс рангов на это опираются).
@@ -776,7 +704,89 @@ const FORBIDDEN_BRANCH: SkillBranchDef = {
   nodes: FORBIDDEN_NODES,
 };
 
-export const SKILL_BRANCHES: SkillBranchDef[] = [...BRANCH_INITS.map(buildBranch), BLOOD_BRANCH, BERSERK_BRANCH, GIANT_BRANCH, NATURE_BRANCH, WALL_BRANCH, LIGHT_BRANCH, COMBO_BRANCH, TOXIN_BRANCH, UNSEEN_BRANCH, SCOUT_BRANCH, HUNTER_BRANCH, ARTIST_BRANCH, DUEL_MASTER_BRANCH, ELEMENT_BRANCH, SCHOLAR_BRANCH, FORBIDDEN_BRANCH];
+/**
+ * Тёмный отпечаток (колдун): проклятие и холод; урон по проклятому врагу. Три под-ветки сходятся в «Печати бездны».
+ * Ранги: вход ветки — макс. 3, глубже — 2, сходимость и P7 — 1; приёмы — 1.
+ */
+const BRAND_NODES: SkillNodeDef[] = [
+  { id: "brand_p1", branch: "brand", archetype: "warlock", kind: "passive", maxRank: 3, requires: null, name: "Тёмный отпечаток",
+    desc: "Каждый удар по проклятому врагу +{pct}% урона приёмов.", values: { pct: [2, 3, 4] } },
+  { id: "brand_p2", branch: "brand", archetype: "warlock", kind: "passive", maxRank: 3, requires: null, name: "Холодная печать",
+    desc: "Приёмы магией морозят врага с шансом {chance}% на 2 раунда.", values: { chance: [10, 15, 20] } },
+  { id: "brand_p5", branch: "brand", archetype: "warlock", kind: "passive", maxRank: 3, requires: null, name: "Тёмная связь",
+    desc: "Каждый удар по проклятому врагу восстанавливает {pct}% макс. ОЗ.", values: { pct: [1, 2, 3] } },
+  { id: "brand_n1", branch: "brand", archetype: "warlock", kind: "passive", maxRank: 2, requires: "brand_p1", name: "Глубокая печать",
+    desc: "Проклятие от приёмов магией держится на +{rounds} раунд(а).", values: { rounds: [1, 2, 2] } },
+  { id: "brand_p3", branch: "brand", archetype: "warlock", kind: "passive", maxRank: 2, requires: "brand_p1", name: "Сцепка",
+    desc: "Удар по проклятому врагу с шансом {chance}% сокращает откат одного приёма на 1 раунд.", values: { chance: [15, 25, 25] } },
+  { id: "brand_n2", branch: "brand", archetype: "warlock", kind: "passive", maxRank: 2, requires: "brand_p2", name: "Стылая печать",
+    desc: "Обморожение от приёмов: враг пропускает ход с шансом {chance}%.", values: { chance: [5, 10, 10] } },
+  { id: "brand_p4", branch: "brand", archetype: "warlock", kind: "passive", maxRank: 2, requires: "brand_p2", name: "Ледяной расчёт",
+    desc: "Приёмы по замороженному врагу +{pct}% урона.", values: { pct: [5, 10, 10] } },
+  { id: "brand_p6", branch: "brand", archetype: "warlock", kind: "passive", maxRank: 2, requires: "brand_p5", name: "Выпитая тьма",
+    desc: "Пока ОЗ героя ниже 50%, «Тёмная связь» восстанавливает ещё {pct}% макс. ОЗ.", values: { pct: [1, 2, 2] } },
+  { id: "brand_t1", branch: "brand", archetype: "warlock", kind: "technique", maxRank: 1, requires: "brand_p3", name: "Печать проклятия",
+    desc: "Урон оружия + 2,6×ИНТ; проклятие и холод на 3 раунда. Бонус Отпечатка удваивается на этом ударе.", technique: "curse_brand", values: {} },
+  { id: "brand_t2", branch: "brand", archetype: "warlock", kind: "technique", maxRank: 1, requires: "brand_p4", name: "Ледяной ключ",
+    desc: "Урон оружия + 2,2×ИНТ; обморожение на 2 раунда; если на враге есть проклятие, оно продлевается на 2 раунда.", technique: "frost_key", values: {} },
+  { id: "brand_t3", branch: "brand", archetype: "warlock", kind: "technique", maxRank: 1, requires: "brand_p6", name: "Проклятый взгляд",
+    desc: "Урон оружия + 1,8×ИНТ; проклятие на 3 раунда; если враг уже заморожен, урон ×1,3.", technique: "cursed_gaze", values: {} },
+  { id: "brand_t4", branch: "brand", archetype: "warlock", kind: "technique", maxRank: 1, requires: null, requiresAll: ["brand_t1", "brand_t2", "brand_t3"], name: "Печать бездны",
+    desc: "Урон оружия + 3,0×ИНТ; проклятие и обморожение на 3 раунда; урон по проклятому врагу ×1,5.", technique: "abyss_seal", values: {} },
+  { id: "brand_p7", branch: "brand", archetype: "warlock", kind: "passive", maxRank: 1, requires: "brand_t4", name: "Жертвенный пакт — отпечаток",
+    desc: "«Жертвенный пакт» накладывает на врага проклятие и обморожение на 2 раунда.", values: {} },
+];
+
+/**
+ * Живучесть (колдун): приёмы сильнее при малом здоровье; лечение от приёмов. Три под-ветки сходятся в «Жатве жизни».
+ * Ранги: вход ветки — макс. 3, глубже — 2, сходимость и P7 — 1; приёмы — 1.
+ */
+const VITALITY_NODES: SkillNodeDef[] = [
+  { id: "vitality_p1", branch: "vitality", archetype: "warlock", kind: "passive", maxRank: 3, requires: null, name: "Живучесть",
+    desc: "При ОЗ ниже 50% урон приёмов +{pct}%.", values: { pct: [5, 8, 10] } },
+  { id: "vitality_p2", branch: "vitality", archetype: "warlock", kind: "passive", maxRank: 3, requires: null, name: "Тёплая кровь",
+    desc: "Лечение от приёмов +{pct}%.", values: { pct: [10, 15, 20] } },
+  { id: "vitality_p5", branch: "vitality", archetype: "warlock", kind: "passive", maxRank: 3, requires: null, name: "Стойкость",
+    desc: "При ОЗ ниже 50% входящий урон −{pct}%.", values: { pct: [2, 3, 4] } },
+  { id: "vitality_n1", branch: "vitality", archetype: "warlock", kind: "passive", maxRank: 2, requires: "vitality_p1", name: "Скорый отклик",
+    desc: "Откат «Репризы души» на {cut} раунд(а) короче.", values: { cut: [1, 2, 2] } },
+  { id: "vitality_p3", branch: "vitality", archetype: "warlock", kind: "passive", maxRank: 2, requires: "vitality_p1", name: "Упорство",
+    desc: "Приём по врагу при ОЗ ниже 30% даёт барьер {pct}% макс. ОЗ.", values: { pct: [2, 4, 4] } },
+  { id: "vitality_n2", branch: "vitality", archetype: "warlock", kind: "passive", maxRank: 2, requires: "vitality_p2", name: "Ответ жизни",
+    desc: "Обычная атака лечит {pct}% урона.", values: { pct: [2, 4, 4] } },
+  { id: "vitality_p4", branch: "vitality", archetype: "warlock", kind: "passive", maxRank: 2, requires: "vitality_p2", name: "Крепкий пакт",
+    desc: "Плата пакта за каждый приём −{pp} п.п. макс. ОЗ.", values: { pp: [0.5, 1, 1] } },
+  { id: "vitality_p6", branch: "vitality", archetype: "warlock", kind: "passive", maxRank: 2, requires: "vitality_p5", name: "Последний бой",
+    desc: "При ОЗ ниже 30% урон приёмов +{pct}%.", values: { pct: [10, 15, 15] } },
+  { id: "vitality_t1", branch: "vitality", archetype: "warlock", kind: "technique", maxRank: 1, requires: "vitality_p3", name: "Реприза души",
+    desc: "Урон оружия + 3,4×ИНТ сквозь броню; лечит на 35% урона и сокращает откат на 2.", technique: "soul_reprise", values: {} },
+  { id: "vitality_t2", branch: "vitality", archetype: "warlock", kind: "technique", maxRank: 1, requires: "vitality_p4", name: "Жизненная нить",
+    desc: "Урон оружия + 2,4×ИНТ сквозь броню; лечит 20% урона; при ОЗ ниже 50% лечение удваивается.", technique: "life_thread", values: {} },
+  { id: "vitality_t3", branch: "vitality", archetype: "warlock", kind: "technique", maxRank: 1, requires: "vitality_p6", name: "Последний вздох",
+    desc: "Урон оружия + 2,0×ИНТ; при ОЗ ниже 30% урон ×1,5; лечит 15% урона.", technique: "last_breath", values: {} },
+  { id: "vitality_t4", branch: "vitality", archetype: "warlock", kind: "technique", maxRank: 1, requires: null, requiresAll: ["vitality_t1", "vitality_t2", "vitality_t3"], name: "Жатва жизни",
+    desc: "Урон оружия + 3,0×ИНТ сквозь броню; лечит 30% урона; если ОЗ врага ниже 30%, урон ×1,5.", technique: "life_harvest", values: {} },
+  { id: "vitality_p7", branch: "vitality", archetype: "warlock", kind: "passive", maxRank: 1, requires: "vitality_t4", name: "Жертвенный пакт — жизнь",
+    desc: "«Жертвенный пакт» восстанавливает 5% макс. ОЗ.", values: {} },
+];
+
+const BRAND_BRANCH: SkillBranchDef = {
+  id: "brand",
+  archetype: "warlock",
+  name: "Тёмный отпечаток",
+  desc: "Проклятие и холод на враге; урон по проклятому врагу и лечение от ударов. Три под-ветки сходятся в «Печати бездны».",
+  nodes: BRAND_NODES,
+};
+
+const VITALITY_BRANCH: SkillBranchDef = {
+  id: "vitality",
+  archetype: "warlock",
+  name: "Живучесть",
+  desc: "Приёмы сильнее при малом здоровье; лечение от приёмов и пакт без лишней платы. Три под-ветки сходятся в «Жатве жизни».",
+  nodes: VITALITY_NODES,
+};
+
+export const SKILL_BRANCHES: SkillBranchDef[] = [BRAND_BRANCH, VITALITY_BRANCH, BLOOD_BRANCH, BERSERK_BRANCH, GIANT_BRANCH, NATURE_BRANCH, WALL_BRANCH, LIGHT_BRANCH, COMBO_BRANCH, TOXIN_BRANCH, UNSEEN_BRANCH, SCOUT_BRANCH, HUNTER_BRANCH, ARTIST_BRANCH, DUEL_MASTER_BRANCH, ELEMENT_BRANCH, SCHOLAR_BRANCH, FORBIDDEN_BRANCH];
 
 export const SKILL_NODES: SkillNodeDef[] = SKILL_BRANCHES.flatMap((b) => b.nodes);
 

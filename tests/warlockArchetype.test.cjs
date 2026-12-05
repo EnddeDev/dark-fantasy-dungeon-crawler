@@ -192,7 +192,7 @@ test("Короткий пакт: спец-приём открывается и �
 });
 
 test("Печать проклятия (приём): проклятие и холод на 3 раунда", () => {
-  const b = warlockFight([], { skillRanks: { brand_passive: 1, brand_tech: 1 } });
+  const b = warlockFight([], { skillRanks: { brand_p1: 1, brand_t1: 1 } });
   b.p.weaponSkill = { ...content.WEAPON_TECHNIQUES.curse_brand };
   const next = withRandom(0.45, () => battle.playerAct(b, { type: "weapon_skill" }));
   assert.equal(next.enemy.statuses.curse, 2, "3 раунда: первый тик сразу, осталось 2");
@@ -200,26 +200,87 @@ test("Печать проклятия (приём): проклятие и хол
 
 });
 
-test("Глубокая печать (усиление, ранг 1): проклятие на 4 раунда", () => {
-  const b = warlockFight([], { skillRanks: { brand_passive: 1, brand_tech: 1, brand_up: 1 } });
-  b.p.weaponSkill = { ...content.WEAPON_TECHNIQUES.curse_brand };
+test("Глубокая печать (N1): проклятие приёма магией держится на 1 раунд дольше", () => {
+  const b = warlockFight([], { skillRanks: { brand_n1: 1 } });
+  b.p.weaponSkill = { ...content.WEAPON_TECHNIQUES.cursed_gaze };
   const next = withRandom(0.45, () => battle.playerAct(b, { type: "weapon_skill" }));
   assert.equal(next.enemy.statuses.curse, 3, "4 раунда: первый тик сразу, осталось 3");
-
 });
 
-test("Пакт без платы (эффект): после приёма с платой следующий приём ОЗ не тратит", () => {
-  const b = warlockFight([], { skillRanks: { vitality_passive: 1, vitality_tech: 1, vitality_fx: 1 } });
-  b.p.weaponSkill = { ...content.WEAPON_TECHNIQUES.pact_drain };
-  const first = withRandom(0.45, () => battle.playerAct(b, { type: "weapon_skill" }));
-  assert.equal(first.p.skillState.pactFree, 1, "первый приём платит и открывает пакт без платы");
-  const again = { ...first, queue: ["p", "e"], idx: 0, p: { ...first.p, techCds: {} } };
-  const next = withRandom(0.45, () => battle.playerAct(again, { type: "weapon_skill" }));
-  assert.ok(next.log.some((l) => l.text.includes("Пакт без платы")), "второй приём без платы");
-
+test("Печать проклятия (T1) Глубокой печатью не усиливается: N1 только для приёмов магией", () => {
+  const b = warlockFight([], { skillRanks: { brand_n1: 1, brand_t1: 1 } });
+  b.p.weaponSkill = { ...content.WEAPON_TECHNIQUES.curse_brand };
+  const next = withRandom(0.45, () => battle.playerAct(b, { type: "weapon_skill" }));
+  assert.equal(next.enemy.statuses.curse, 2, "как без узла: 3 раунда");
 });
 
-test("Живучесть (пассив, ранг 1): при ОЗ ниже 50% урон приёмов +5%", () => {
+test("Холодная печать (P2): приём магией морозит врага с шансом; без выпавшего шанса — нет", () => {
+  const b = warlockFight([], { skillRanks: { brand_p2: 1 } });
+  b.p.weaponSkill = { ...content.WEAPON_TECHNIQUES.cursed_gaze };
+  /* Смотрим журнал: обморожение может сняться тем же ходом (иссушение пакта), состояние врага тут не показательно. */
+  const hit = withRandom(0.05, () => battle.playerAct(b, { type: "weapon_skill" }));
+  assert.ok(hit.log.some((l) => l.text.includes("Холодная печать: ")), "выпавший шанс морозит врага");
+  const miss = withRandom(0.99, () => battle.playerAct(b, { type: "weapon_skill" }));
+  assert.ok(!miss.log.some((l) => l.text.includes("Холодная печать: ")), "без шанса обморожения нет");
+});
+
+test("Ледяной ключ (T2): обморожение на 2 раунда; проклятие врага продлевается на 2", () => {
+  const b = warlockFight([], { skillRanks: { brand_t2: 1 } });
+  b.p.weaponSkill = { ...content.WEAPON_TECHNIQUES.frost_key };
+  b.enemy.statuses.curse = 3;
+  const next = withRandom(0.45, () => battle.playerAct(b, { type: "weapon_skill" }));
+  assert.ok(next.enemy.statuses.chill > 0, "обморожение наложено");
+  assert.ok(next.enemy.statuses.curse >= 4, "проклятие продлено: 3 + 2, минус тик");
+});
+
+test("Печать бездны (T4): урон по проклятому врагу ×1,5", () => {
+  /* Урон читаем из строки приёма: в HP врага попадают тики иссушения пакта. */
+  const dmg = (curse) => {
+    const b = warlockFight([], { skillRanks: { brand_t4: 1 } });
+    b.p.weaponSkill = { ...content.WEAPON_TECHNIQUES.abyss_seal };
+    b.enemy.statuses.curse = curse;
+    const next = withRandom(0.45, () => battle.playerAct(b, { type: "weapon_skill" }));
+    const line = next.log.find((l) => l.text.includes("Приём: Печать бездны"));
+    return Number(/получает (\d+) урона/.exec(line.text)[1]);
+  };
+  const plain = dmg(0);
+  const cursed = dmg(3);
+  assert.ok(cursed / plain > 1.3, `проклятый враг получает больше: ${cursed} / ${plain}`);
+});
+
+test("Тёмная связь (P5): удар по проклятому врагу восстанавливает ОЗ героя", () => {
+  const b = warlockFight([], { skillRanks: { brand_p5: 1 } });
+  b.enemy.statuses.curse = 3;
+  b.p.hp = Math.floor(b.p.maxHp * 0.5);
+  /* 0.45 — обычный удар попадает; при 0.99 атака промахивается. */
+  const next = withRandom(0.45, () => battle.playerAct(b, { type: "attack", kind: "normal" }));
+  assert.ok(next.log.some((l) => l.text.includes("Тёмная связь: +")), "лечение записано");
+});
+
+test("Жертвенный пакт (P7 Тёмного отпечатка): враг проклят и обморожен на 2 раунда", () => {
+  const b = warlockFight([], { skillRanks: { brand_p7: 1 } });
+  b.p.concentration = 5;
+  b.p.hp = b.p.maxHp;
+  const next = withRandom(0.45, () => battle.playerAct(b, { type: "archetype_skill" }));
+  assert.equal(next.enemy.statuses.curse, 1, "2 раунда: первый тик сразу, осталось 1");
+  assert.equal(next.enemy.statuses.chill, 1, "обморожение так же");
+});
+
+test("Крепкий пакт (P4): плата за приём −0,5 п.п. на ранге 1, −1 п.п. на ранге 2", () => {
+  const base = battle.pactTechCost({}, "pact_drain").share;
+  assert.ok(Math.abs(base - battle.pactTechCost({ vitality_p4: 1 }, "pact_drain").share - 0.005) < 1e-9, "ранг 1");
+  assert.ok(Math.abs(battle.pactTechCost({ vitality_p4: 2 }, "pact_drain").share - 0.02) < 1e-9, "ранг 2");
+});
+
+test("Жертвенный пакт (P7 Живучести): после пакта +5% макс. ОЗ сверх половины", () => {
+  const b = warlockFight([], { skillRanks: { vitality_p7: 1 } });
+  b.p.concentration = 5;
+  b.p.hp = b.p.maxHp;
+  const next = withRandom(0.45, () => battle.playerAct(b, { type: "archetype_skill" }));
+  assert.equal(next.p.hp, Math.round(b.p.maxHp * 0.5) + Math.round(b.p.maxHp * 0.05));
+});
+
+test("Живучесть (P1, ранг 1): при ОЗ ниже 50% урон приёмов +5%", () => {
   const avg = (ranks) => {
     /* Бой создаётся под фиксированным броском: иначе враг выбирается случайно и сравнение шумит. */
     const low = withRandom(0.45, () => warlockFight([], { skillRanks: ranks }));
@@ -229,7 +290,7 @@ test("Живучесть (пассив, ранг 1): при ОЗ ниже 50% у
     const after = withRandom(0.45, () => battle.playerAct(low, { type: "weapon_skill" }));
     return 99999 - after.enemy.hp;
   };
-  assert.ok(avg({ vitality_passive: 1 }) > avg({}), "при низком ОЗ приём сильнее");
+  assert.ok(avg({ vitality_p1: 1 }) > avg({}), "при низком ОЗ приём сильнее");
 
 });
 
