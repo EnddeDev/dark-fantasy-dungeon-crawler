@@ -227,3 +227,68 @@ test("режим: три дуэли подряд, призы 500 и 1000, реш
   const market = await api("POST", "/market", a.token, { item: {}, price: 10 });
   assert.notEqual(market.status, 403, "после окончания режима рынок снова открыт");
 });
+
+test("сдача режима: игрок проигрывает сразу на прокачке, соперник побеждает, дальше действия закрыты", async () => {
+  const a = await account("gx_quit_a");
+  const b = await account("gx_quit_b");
+  const invite = await api("POST", "/gauntlets", a.token, { opponent: b.id });
+  const id = invite.data.id;
+  await api("POST", `/gauntlets/${id}/accept`, b.token);
+
+  const notMine = await api("POST", `/gauntlets/${id}/forfeit`, null, undefined);
+  assert.equal(notMine.status, 401, "без входа сдаться нельзя");
+
+  const quit = await api("POST", `/gauntlets/${id}/forfeit`, a.token);
+  assert.equal(quit.status, 200, JSON.stringify(quit.data));
+  assert.equal(quit.data.status, "finished");
+  assert.equal(quit.data.winner, "b", "сдавшийся проигрывает, побеждает соперник");
+
+  const viewB = (await api("GET", `/gauntlets/${id}`, b.token)).data;
+  assert.equal(viewB.winner, viewB.yourSide, "у соперника режим засчитан как победа");
+
+  const again = await api("POST", `/gauntlets/${id}/forfeit`, a.token);
+  assert.equal(again.status, 409, "повторно сдаться нельзя");
+  const save = await api("PUT", `/gauntlets/${id}/hero`, a.token, { player: quit.data.you.hero });
+  assert.equal(save.status, 409, "после сдачи героя не меняют");
+
+  const market = await api("POST", "/market", a.token, { item: {}, price: 10 });
+  assert.notEqual(market.status, 403, "после сдачи рынок снова открыт");
+});
+
+test("сдача режима во время дуэли: дуэль отдаётся сопернику, арена закрыта", async () => {
+  const a = await account("gx_quit_c");
+  const b = await account("gx_quit_d");
+  const invite = await api("POST", "/gauntlets", a.token, { opponent: b.id });
+  const id = invite.data.id;
+  await api("POST", `/gauntlets/${id}/accept`, b.token);
+
+  await waitFor(a.token, id, "duel");
+  const quit = await api("POST", `/gauntlets/${id}/forfeit`, b.token);
+  assert.equal(quit.status, 200, JSON.stringify(quit.data));
+  assert.equal(quit.data.winner, "a", "сдавшийся второй — побеждает первый");
+  assert.equal(quit.data.duel.winner, "a", "дуэль отдана сопернику");
+
+  const move = await api("POST", `/gauntlets/${id}/action`, a.token, { action: { type: "pass" } });
+  assert.equal(move.status, 409, "в завершённом режиме ходить нельзя");
+});
+
+test("оба «Готов» в запасной минуте сразу запускают дуэль с ареной", async () => {
+  const a = await account("gx_ready_a");
+  const b = await account("gx_ready_b");
+  const invite = await api("POST", "/gauntlets", a.token, { opponent: b.id });
+  const id = invite.data.id;
+  await api("POST", `/gauntlets/${id}/accept`, b.token);
+
+  await waitFor(a.token, id, "reserve");
+  const readyA = await api("POST", `/gauntlets/${id}/ready`, a.token);
+  assert.equal(readyA.status, 200, JSON.stringify(readyA.data));
+  const readyB = await api("POST", `/gauntlets/${id}/ready`, b.token);
+  assert.equal(readyB.status, 200, JSON.stringify(readyB.data));
+  assert.equal(readyB.data.stage, "duel", "после двух «Готов» этап — дуэль");
+  assert.ok(readyB.data.duel, "дуэль создана сразу, арена не пустая");
+
+  const viewA = (await api("GET", `/gauntlets/${id}`, a.token)).data;
+  assert.equal(viewA.stage, "duel");
+  assert.ok(viewA.duel, "у первого игрока дуэль есть после перезагрузки вида");
+  assert.equal(viewA.duel.a.userId, a.id);
+});

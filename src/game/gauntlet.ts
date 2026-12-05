@@ -131,6 +131,16 @@ export function finishDuel(state: GauntletState, winner: GauntletSide, now: numb
   };
 }
 
+/**
+ * Сдача режима: игрок сразу проигрывает весь режим, на любом этапе. Соперник становится победителем.
+ * Накопленные призы и победы не сгорают: это история режима, сдача её не отменяет.
+ */
+export function forfeitGauntlet(state: GauntletState, side: GauntletSide): GauntletState {
+  if (state.status !== "active") throw new Error("Режим уже не идёт");
+  const winner: GauntletSide = side === "a" ? "b" : "a";
+  return { ...state, status: "finished", stage: "done", stageEndsAt: 0, winner, ready: { a: false, b: false } };
+}
+
 /** Ограничения на изменение героя: прокачка и запасная минута до «Готов», во время дуэли и после режима — нельзя. */
 export function heroEditable(state: GauntletState, side: GauntletSide): boolean {
   if (state.status !== "active") return false;

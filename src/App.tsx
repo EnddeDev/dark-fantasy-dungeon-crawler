@@ -26,6 +26,8 @@ export default function App() {
   const online = useOnline();
   const [community, setCommunity] = useState(false);
   const [communityTab, setCommunityTab] = useState<CommunityTab>("players");
+  /* Меняется при каждом открытии сообщества из кода: CommunityView пересоздаётся и берёт нужную вкладку. */
+  const [communityKey, setCommunityKey] = useState(0);
   /** Режим, героя которого ведём в игре. */
   const [modeId, setModeId] = useState<string | null>(null);
   const [modeView, setModeView] = useState<GauntletView | null>(null);
@@ -89,7 +91,15 @@ export default function App() {
           setModeView(v);
           setModeAt(Date.now());
         }
-        if (lastStage !== null && lastStage !== v.stage) pendingRestore.current = true;
+        if (lastStage !== null && lastStage !== v.stage) {
+          pendingRestore.current = true;
+          /* Дуэль началась (обоим «Готов» или по таймеру): переводим игрока на арену. */
+          if (v.stage === "duel") {
+            setCommunityTab("gauntlet");
+            setCommunityKey((k) => k + 1);
+            setCommunity(true);
+          }
+        }
         lastStage = v.stage;
         if (pendingRestore.current && v.you && !controller.model.getSnapshot().battle) {
           applyHeroToModel(controller, v.you.hero, v.you.run);
@@ -122,6 +132,7 @@ export default function App() {
       )}
       {community && online.status === "online" && (
         <CommunityView
+          key={communityKey}
           player={state.player}
           onClose={() => setCommunity(false)}
           onPlayerChanged={async () => {
@@ -139,6 +150,14 @@ export default function App() {
           onReady={() => {
             if (!modeId) return;
             void online.api.gauntletReady(modeId).catch(() => undefined);
+          }}
+          onForfeit={() => {
+            if (!modeId) return;
+            if (!window.confirm("Сдаться в режиме? Режим сразу засчитается сопернику как поражение.")) return;
+            void online.api
+              .gauntletForfeit(modeId)
+              .then((v) => setModeView(v))
+              .catch((err: unknown) => window.alert(err instanceof Error ? err.message : "Не удалось сдаться"));
           }}
           onCommunity={() => {
             setCommunityTab("gauntlet");
