@@ -131,6 +131,7 @@ notifications(id, user_id, kind, ref_id, body, created_at, read_at)
 | `GET /api/notifications?since=` | счётчики непрочитанного по типам и последние уведомления |
 | `POST /api/notifications/read` | `{kinds?}` — пометить прочитанными типы раздела (или все) |
 | `GET /api/events` | поток событий (Server-Sent Events), нужен вход |
+| `GET/POST /api/gauntlets`, `GET /api/gauntlets/:id`, `POST /api/gauntlets/:id/{accept,decline,cancel,ready,action}`, `PUT /api/gauntlets/:id/hero` | режим «Пять минут» (см. `docs/gauntlet.md`) |
 
 ## Профиль
 

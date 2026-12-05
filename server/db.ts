@@ -105,6 +105,26 @@ CREATE TABLE IF NOT EXISTS notifications (
 );
 CREATE INDEX IF NOT EXISTS notifications_user ON notifications (user_id, id);
 CREATE INDEX IF NOT EXISTS sessions_user ON sessions (user_id);
+CREATE TABLE IF NOT EXISTS gauntlets (
+  id TEXT PRIMARY KEY,
+  challenger TEXT NOT NULL,
+  opponent TEXT NOT NULL,
+  status TEXT NOT NULL,
+  state TEXT NOT NULL,
+  duel TEXT,
+  reveals TEXT NOT NULL,
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS gauntlets_challenger ON gauntlets (challenger, status);
+CREATE INDEX IF NOT EXISTS gauntlets_opponent ON gauntlets (opponent, status);
+CREATE TABLE IF NOT EXISTS gauntlet_heroes (
+  gauntlet_id TEXT NOT NULL,
+  user_id TEXT NOT NULL,
+  player TEXT NOT NULL,
+  run TEXT,
+  PRIMARY KEY (gauntlet_id, user_id)
+);
 CREATE TABLE IF NOT EXISTS portraits (
   user_id TEXT PRIMARY KEY,
   data BLOB NOT NULL,

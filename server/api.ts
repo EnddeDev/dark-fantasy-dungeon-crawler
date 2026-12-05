@@ -12,6 +12,7 @@ import { sanitizePlayer, sanitizeRun } from "./save";
 import { notify, markRead, listNotifications } from "./notify";
 import { publish, publishAll } from "./events";
 import { portraitVersion } from "./portrait";
+import { GAUNTLET_LOCK_MESSAGE, activeGauntletBetween, activeGauntletOf } from "./gauntletGuard";
 
 type Row = Record<string, unknown>;
 
@@ -219,7 +220,7 @@ function playerList(ctx: Ctx, db: Db) {
  * владелец видит без исследования: база, уровень, класс и износ. Редкость, характеристики и
  * ролл первого эффекта аксессуара скрыты; эффект отдаём без значения.
  */
-function profileGear(item: GearItem) {
+export function profileGear(item: GearItem) {
   if (item.identified) return { identified: true as const, item };
   const level = item.level ?? 1;
   const peekId = gearKindFor(item) === "accessory" && item.effects[0] ? item.effects[0] : null;
@@ -244,6 +245,8 @@ function playerProfile(ctx: Ctx, db: Db, target: string) {
   const user = requireUser(db, ctx);
   const profile = readProfile(db, target);
   if (!profile) throw new HttpError(404, "Игрок не найден");
+  /* В режиме до конца дуэли соперник не виден: ни героя, ни снаряжения. */
+  if (activeGauntletBetween(db, user.id, target)) throw new HttpError(403, "Соперник скрыт до конца режима");
   const player = profile.player;
   const equipped: Record<string, ReturnType<typeof profileGear> | null> = {};
   for (const [slot, uid] of Object.entries(player.equip ?? {})) {
@@ -492,6 +495,7 @@ function listingView(row: Row, viewerId: string) {
 
 export function handleMarket(ctx: Ctx, db: Db, method: string, id: string | null) {
   const user = requireUser(db, ctx);
+  if (method !== "GET" && activeGauntletOf(db, user.id)) throw new HttpError(403, GAUNTLET_LOCK_MESSAGE);
   if (method === "GET") {
     const { limit, offset } = pageParams(ctx);
     const rows = db.all<Row>(
@@ -615,6 +619,7 @@ function takeEscrow(profile: StoredProfile, uids: string[]): { player: Player; i
 
 export function handleTrades(ctx: Ctx, db: Db, method: string, id: string | null, action: string | null) {
   const user = requireUser(db, ctx);
+  if (method !== "GET" && activeGauntletOf(db, user.id)) throw new HttpError(403, GAUNTLET_LOCK_MESSAGE);
 
   if (method === "GET") {
     const rows = db.all<Row>(
@@ -798,6 +803,7 @@ function refreshDuel(db: Db, row: Row): { row: Row; state: DuelState } {
 
 export function handleDuels(ctx: Ctx, db: Db, method: string, id: string | null, action: string | null) {
   const user = requireUser(db, ctx);
+  if (method === "POST" && activeGauntletOf(db, user.id)) throw new HttpError(403, GAUNTLET_LOCK_MESSAGE);
 
   if (method === "GET" && !id) {
     const rows = db.all<Row>(

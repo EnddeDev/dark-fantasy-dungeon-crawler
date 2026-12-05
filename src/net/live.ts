@@ -7,7 +7,7 @@
  * разделы продолжают опрашивать сервер (см. useSync в community/shared.tsx).
  */
 
-export type LiveScope = "chat" | "market" | "trade" | "duel" | "friend" | "notification" | "players";
+export type LiveScope = "chat" | "market" | "trade" | "duel" | "friend" | "notification" | "players" | "gauntlet";
 
 type Listener = (payload: unknown) => void;
 
