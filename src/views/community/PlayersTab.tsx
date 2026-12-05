@@ -32,12 +32,15 @@ export function PlayersTab({
   onChallenge,
   onDuelOpen,
   onWrite,
+  onGauntlet,
 }: {
   online: OnlineSession;
   player: Player;
   onChallenge: (id: string) => Promise<void>;
   onDuelOpen: () => void;
   onWrite: (peer: PlayerSummary) => void;
+  /** Вызов в режим «Пять минут». */
+  onGauntlet: (id: string) => Promise<void>;
 }) {
   const [query, setQuery] = useState("");
   const [notice, setNotice] = useState<string | null>(null);
@@ -235,6 +238,11 @@ export function PlayersTab({
             setNotice(`Вызов отправлен: ${p.name}`);
             onDuelOpen();
           }}
+          onGauntlet={async (p) => {
+            setProfileId(null);
+            await onGauntlet(p.id);
+            setNotice(`Вызов в режим отправлен: ${p.name}`);
+          }}
         />
       )}
 
@@ -340,6 +348,17 @@ export function PlayersTab({
                     >
                       дуэль
                     </button>
+                    <button
+                      onClick={async () => {
+                        await onGauntlet(p.id);
+                        setNotice(`Вызов в режим отправлен: ${p.name}`);
+                      }}
+                      disabled={busy}
+                      title="Режим «Пять минут»: оба начинают с нуля и дерутся три раза"
+                      className="border border-flamedim px-2 py-1 font-mono text-[0.8rem] text-flamehi hover:bg-flame/10 disabled:opacity-40"
+                    >
+                      в режим
+                    </button>
                   </div>
                 </li>
               );
@@ -365,6 +384,7 @@ function ProfilePanel({
   onWrite,
   onTrade,
   onDuel,
+  onGauntlet,
 }: {
   online: OnlineSession;
   id: string;
@@ -375,6 +395,7 @@ function ProfilePanel({
   onWrite: (p: PlayerSummary) => void;
   onTrade: (p: PlayerSummary) => void;
   onDuel: (p: PlayerSummary) => Promise<void>;
+  onGauntlet: (p: PlayerSummary) => Promise<void>;
 }) {
   const [profile, setProfile] = useState<PlayerProfileView | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -518,6 +539,12 @@ function ProfilePanel({
               className="border border-rubric/60 px-2.5 py-1.5 font-mono text-[0.82rem] text-rubric hover:bg-rubric/15"
             >
               вызвать на дуэль
+            </button>
+            <button
+              onClick={() => void onGauntlet(summary)}
+              className="border border-flamedim px-2.5 py-1.5 font-mono text-[0.82rem] text-flamehi hover:bg-flame/10"
+            >
+              вызвать в режим
             </button>
           </div>
         </div>

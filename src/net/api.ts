@@ -4,6 +4,7 @@ import type {
   ChatMessage,
   DuelDetail,
   DuelSummary,
+  GauntletView,
   MarketListing,
   FriendRequestView,
   NotificationFeed,
@@ -144,6 +145,36 @@ export class ApiClient {
   }
 
   /** Сохранение героя; `run` — карта похода, если герой на карте (null — в лобби). */
+  /** Режим «Пять минут»: список, вид, вызовы и ответы. */
+  gauntlets(): Promise<{ gauntlets: GauntletView[] }> {
+    return this.request("GET", "/gauntlets");
+  }
+
+  gauntlet(id: string): Promise<GauntletView> {
+    return this.request("GET", `/gauntlets/${id}`);
+  }
+
+  inviteGauntlet(opponent: string): Promise<{ ok: boolean; id: string }> {
+    return this.request("POST", "/gauntlets", { opponent });
+  }
+
+  gauntletReply(id: string, reply: "accept" | "decline" | "cancel"): Promise<GauntletView | { ok: boolean }> {
+    return this.request("POST", `/gauntlets/${id}/${reply}`);
+  }
+
+  gauntletReady(id: string): Promise<GauntletView> {
+    return this.request("POST", `/gauntlets/${id}/ready`);
+  }
+
+  gauntletAction(id: string, action: DuelAction): Promise<GauntletView> {
+    return this.request("POST", `/gauntlets/${id}/action`, { action });
+  }
+
+  /** Герой режима: сохраняется отдельно от основного аккаунта. */
+  saveGauntletHero(id: string, player: Player, run: Run | null = null, keepalive = false): Promise<GauntletView> {
+    return this.request("PUT", `/gauntlets/${id}/hero`, { player, run }, undefined, keepalive);
+  }
+
   save(
     player: Player,
     unlockedFloor: number,

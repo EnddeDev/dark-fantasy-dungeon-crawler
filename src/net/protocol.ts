@@ -72,7 +72,7 @@ export interface PlayerProfileView {
   requestState: RequestState;
 }
 
-export type NotificationKind = "dm" | "friend_request" | "friend_accepted" | "trade" | "duel" | "market_sale";
+export type NotificationKind = "dm" | "friend_request" | "friend_accepted" | "trade" | "duel" | "market_sale" | "gauntlet";
 
 export interface NotificationItem {
   id: number;
@@ -153,3 +153,42 @@ export interface DuelSummary {
 export interface DuelDetail extends DuelSummary {
   state: DuelState;
 }
+
+/* ─────────────────────────── режим «Пять минут» ─────────────────────────── */
+
+export type GauntletStatus = "pending" | "active" | "finished" | "declined" | "cancelled";
+export type GauntletStage = "prep" | "reserve" | "duel" | "done";
+
+/** Снимок героя для соперника после дуэли: снаряжение (как в профиле), таланты, характеристики. */
+export interface GauntletReveal {
+  name: string;
+  level: number;
+  archetype: string | null;
+  stats: { str: number; agi: number; int: number };
+  skillRanks: Record<string, number>;
+  /** Предмет как в профиле: опознанный — весь предмет, неопознанный — база, уровень и подсказка без значений. */
+  equip: Record<string, { identified: boolean; item: Record<string, unknown> } | null>;
+}
+
+/** Вид режима для участника. Героя соперника сервер не отдаёт: только имя, готовность, победы и снимок после дуэли. */
+export interface GauntletView {
+  id: string;
+  status: GauntletStatus;
+  stage: GauntletStage;
+  duelIndex: number;
+  duelsTotal: number;
+  stageEndsAt: number;
+  serverNow: number;
+  timeLeft: number | null;
+  yourSide: "a" | "b";
+  ready: boolean;
+  canEdit: boolean;
+  wins: { a: number; b: number };
+  prizes: { a: number; b: number };
+  winner: "a" | "b" | null;
+  you: { name: string; hero: Player; run: Run | null } | null;
+  opponent: { id: string; name: string; portrait: number | null; ready: boolean; reveal: GauntletReveal | null };
+  prizeTable: number[];
+  duel: DuelState | null;
+}
+

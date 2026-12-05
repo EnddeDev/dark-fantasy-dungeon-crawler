@@ -1,7 +1,7 @@
 import type { Db } from "./db";
 import { publish } from "./events";
 
-export type NotificationKind = "dm" | "friend_request" | "friend_accepted" | "trade" | "duel" | "market_sale";
+export type NotificationKind = "dm" | "friend_request" | "friend_accepted" | "trade" | "duel" | "market_sale" | "gauntlet";
 
 export interface NotificationView {
   id: number;

@@ -1,22 +1,24 @@
 import { useEffect, useState } from "react";
-import { Coins, Dice5, MessageSquare, Store, UserRound, Users, X } from "lucide-react";
+import { Coins, Dice5, MessageSquare, Store, Timer, UserRound, Users, X } from "lucide-react";
 import type { Player } from "../game/types";
 import { useOnline } from "../net/online";
-import type { NotificationKind, PlayerSummary } from "../net/protocol";
+import type { GauntletView, NotificationKind, PlayerSummary } from "../net/protocol";
 import { ChatTab } from "./community/ChatTab";
 import { DuelsTab } from "./community/DuelsTab";
+import { GauntletTab } from "./community/GauntletTab";
 import { MarketTab } from "./community/MarketTab";
 import { PlayersTab } from "./community/PlayersTab";
 import { ProfileTab } from "./community/ProfileTab";
 import { TradesTab } from "./community/TradesTab";
 
-export type CommunityTab = "players" | "market" | "trades" | "duels" | "chat" | "profile";
+export type CommunityTab = "players" | "market" | "trades" | "duels" | "gauntlet" | "chat" | "profile";
 
 const TABS: { id: CommunityTab; label: string; Icon: typeof Users; kinds: NotificationKind[] }[] = [
   { id: "players", label: "Игроки", Icon: Users, kinds: ["friend_request", "friend_accepted"] },
   { id: "market", label: "Рынок", Icon: Store, kinds: ["market_sale"] },
   { id: "trades", label: "Обмены", Icon: Coins, kinds: ["trade"] },
   { id: "duels", label: "Дуэли", Icon: Dice5, kinds: ["duel"] },
+  { id: "gauntlet", label: "Режим", Icon: Timer, kinds: ["gauntlet"] },
   { id: "chat", label: "Чат", Icon: MessageSquare, kinds: ["dm"] },
   { id: "profile", label: "Профиль", Icon: UserRound, kinds: [] },
 ];
@@ -32,13 +34,22 @@ export function CommunityView({
   player,
   onClose,
   onPlayerChanged,
+  playingId = null,
+  onPlayMode,
+  initialTab = "players",
 }: {
   player: Player;
   onClose: () => void;
   onPlayerChanged: () => Promise<void> | void;
+  /** Раздел, который открывается сначала (например «Режим» из плашки режима). */
+  initialTab?: CommunityTab;
+  /** Режим, героя которого ведём в игре: рынок и обмен закрыты. */
+  playingId?: string | null;
+  /** Играть героем режима: открывает игру с героем «Пять минут». */
+  onPlayMode?: (view: GauntletView) => void;
 }) {
   const online = useOnline();
-  const [tab, setTab] = useState<CommunityTab>("players");
+  const [tab, setTab] = useState<CommunityTab>(initialTab);
   const [openDuelId, setOpenDuelId] = useState<string | null>(null);
   const [chatPeer, setChatPeer] = useState<string | null>(null);
 
@@ -60,6 +71,13 @@ export function CommunityView({
   function writeTo(peer: PlayerSummary) {
     setChatPeer(peer.id);
     openTab("chat");
+  }
+
+  /** Вызов в режим: открываем раздел режима, там видно вызов и ответ. */
+  async function invite(id: string) {
+    await online.api.inviteGauntlet(id);
+    setOpenDuelId(null);
+    openTab("gauntlet");
   }
 
   async function challenge(id: string) {
@@ -114,7 +132,7 @@ export function CommunityView({
         </header>
 
         <nav className="mb-4 flex flex-wrap gap-1.5">
-          {TABS.map(({ id, label, Icon, kinds }) => {
+          {TABS.filter((t) => !(playingId && (t.id === "market" || t.id === "trades"))).map(({ id, label, Icon, kinds }) => {
             const count = kinds.reduce((sum, k) => sum + (online.unreadByKind[k] ?? 0), 0);
             return (
               <button
@@ -143,11 +161,13 @@ export function CommunityView({
             onChallenge={challenge}
             onDuelOpen={() => openTab("duels")}
             onWrite={writeTo}
+            onGauntlet={invite}
           />
         )}
         {tab === "market" && <MarketTab online={online} player={player} />}
         {tab === "trades" && <TradesTab online={online} player={player} />}
         {tab === "duels" && <DuelsTab online={online} openId={openDuelId} setOpenId={setOpenDuelId} />}
+        {tab === "gauntlet" && <GauntletTab online={online} playingId={playingId} onPlay={(view) => onPlayMode?.(view)} />}
         {tab === "chat" && <ChatTab online={online} initialPeer={chatPeer} />}
         {tab === "profile" && <ProfileTab online={online} />}
       </div>

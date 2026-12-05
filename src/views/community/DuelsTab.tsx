@@ -29,6 +29,7 @@ import { EFFECT_COLORS, type EffectChip, type EffectDot } from "../../game/effec
 import { ITEMS } from "../../game/content";
 import { OIL_NAMES } from "../../game/statusEffects";
 import { STAMINA_BACKPACK, STAMINA_GUARD } from "../../game/stamina";
+import type { LiveScope } from "../../net/live";
 import type { OnlineSession } from "../../net/online";
 import type { DuelDetail, DuelSummary } from "../../net/protocol";
 import { EmptyNote, ErrorBar, Panel, useSync } from "./shared";
@@ -312,16 +313,28 @@ function FoeCard({
 }
 
 /** Арена дуэли в визуале боя. Сервер хранит состояние и следит за 20 секундами. */
-function DuelRoom({
+/**
+ * Арена дуэли. Обычная дуэль берёт данные из API дуэлей; режим «Пять минут» передаёт свой источник:
+ * тот же бой, но ход и вид идут через режим.
+ */
+export interface DuelSource {
+  scope: LiveScope;
+  load: () => Promise<DuelDetail>;
+  act: (action: DuelAction) => Promise<DuelDetail>;
+}
+
+export function DuelRoom({
   online,
   duelId,
   onExit,
   onFinished,
+  source,
 }: {
   online: OnlineSession;
   duelId: string;
   onExit: () => void;
   onFinished: () => void;
+  source?: DuelSource;
 }) {
   const [duel, setDuel] = useState<DuelDetail | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -341,24 +354,24 @@ function DuelRoom({
 
   const load = async () => {
     try {
-      const res = await online.api.duel(duelId);
-      apply(res.duel);
-      if (res.duel.status === "finished") onFinished();
+      const detail = source ? await source.load() : (await online.api.duel(duelId)).duel;
+      apply(detail);
+      if (detail.status === "finished") onFinished();
       setError(null);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Не удалось получить дуэль");
     }
   };
   // Таймер хода на сервере истекает без события, поэтому комнату опрашиваем часто и всегда.
-  useSync(load, { live: online.live, scopes: ["duel"], ms: 1200, liveMs: 1200 });
+  useSync(load, { live: online.live, scopes: [source?.scope ?? "duel"], ms: 1200, liveMs: 1200 });
 
   const act = async (action: DuelAction) => {
     if (action.type === "flee" && !window.confirm("Сдаться? Засчитается поражение.")) return;
     setBusy(true);
     try {
-      const res = await online.api.duelAction(duelId, action);
-      apply(res.duel);
-      if (res.duel.status === "finished") onFinished();
+      const detail = source ? await source.act(action) : (await online.api.duelAction(duelId, action)).duel;
+      apply(detail);
+      if (detail.status === "finished") onFinished();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Ход отклонён");
     } finally {

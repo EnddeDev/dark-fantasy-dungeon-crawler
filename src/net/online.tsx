@@ -17,6 +17,7 @@ export const NOTIFY_TITLE: Record<NotificationKind, string> = {
   trade: "Обмен",
   duel: "Дуэль",
   market_sale: "Рынок",
+  gauntlet: "Режим «Пять минут»",
 };
 
 /** Какой раздел сообщества отвечает за тип уведомления. */
@@ -27,6 +28,7 @@ export const KIND_TAB: Record<NotificationKind, string> = {
   trade: "trades",
   duel: "duels",
   market_sale: "market",
+  gauntlet: "gauntlet",
 };
 
 const COUNT_POLL_MS = 30_000;
