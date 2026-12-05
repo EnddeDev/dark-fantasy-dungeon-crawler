@@ -36,7 +36,7 @@ function view(extra = {}) {
     duelsTotal: 3,
     stageEndsAt: 0,
     serverNow: 0,
-    timeLeft: 300_000,
+    timeLeft: 420_000,
     yourSide: "a",
     ready: false,
     canEdit: true,

@@ -12,16 +12,21 @@ const G = require(outfile);
 
 const MIN = 60_000;
 const T0 = 1_000_000;
+/* Прокачка 7 минут, запасная минута 1 минута: тесты строятся от этих значений, а не от чисел. */
+const PREP_MS = 7 * MIN;
+const RESERVE_MS = MIN;
+const PREP_END = T0 + PREP_MS;
+const DUEL_START = PREP_END + RESERVE_MS;
 
 function active(now = T0) {
   return G.startGauntlet(G.newGauntlet("g1"), now);
 }
 
-test("старт: прокачка 5 минут, у обоих ранги нулевые", () => {
+test("старт: прокачка 7 минут, у обоих ранги нулевые", () => {
   const s = active();
   assert.equal(s.status, "active");
   assert.equal(s.stage, "prep");
-  assert.equal(s.stageEndsAt, T0 + 5 * MIN);
+  assert.equal(s.stageEndsAt, PREP_END);
   assert.deepEqual(s.wins, { a: 0, b: 0 });
 });
 
@@ -31,55 +36,59 @@ test("принять можно только ожидающий вызов", () 
 });
 
 test("прокачка переходит в запасную минуту, затем в дуэль без подтверждения", () => {
-  let { state: s, duelDue } = G.advanceGauntlet(active(), T0 + 5 * MIN);
+  let { state: s, duelDue } = G.advanceGauntlet(active(), PREP_END);
   assert.equal(s.stage, "reserve");
-  assert.equal(s.stageEndsAt, T0 + 6 * MIN, "запасная минута идёт сразу за прокачкой");
+  assert.equal(s.stageEndsAt, DUEL_START, "запасная минута идёт сразу за прокачкой");
   assert.equal(duelDue, false);
-  ({ state: s, duelDue } = G.advanceGauntlet(s, T0 + 6 * MIN));
+  ({ state: s, duelDue } = G.advanceGauntlet(s, DUEL_START));
   assert.equal(s.stage, "duel");
   assert.equal(duelDue, true, "без подтверждения дуэль начинается сама");
 });
 
 test("«Готов» в запасной минуте: дуэль начинается, когда подтвердили оба", () => {
-  let s = G.advanceGauntlet(active(), T0 + 5 * MIN).state;
-  let r = G.confirmReady(s, "a", T0 + 5 * MIN + 10_000);
+  let s = G.advanceGauntlet(active(), PREP_END).state;
+  let r = G.confirmReady(s, "a", PREP_END + 10_000);
   assert.equal(r.duelDue, false, "один подтвердил — ждём второго");
   assert.equal(r.state.stage, "reserve");
-  r = G.confirmReady(r.state, "b", T0 + 5 * MIN + 20_000);
+  r = G.confirmReady(r.state, "b", PREP_END + 20_000);
   assert.equal(r.duelDue, true);
   assert.equal(r.state.stage, "duel");
 });
 
 test("после «Готов» герой не редактируется, а до него можно", () => {
-  const s = G.advanceGauntlet(active(), T0 + 5 * MIN).state;
+  const s = G.advanceGauntlet(active(), PREP_END).state;
   assert.equal(G.heroEditable(s, "a"), true);
-  const r = G.confirmReady(s, "a", T0 + 5 * MIN + 1);
+  const r = G.confirmReady(s, "a", PREP_END + 1);
   assert.equal(G.heroEditable(r.state, "a"), false, "купить и поменять нельзя");
   assert.equal(G.heroEditable(r.state, "b"), true, "второй ещё может закупиться");
 });
 
 test("готовность вне запасной минуты не принимается", () => {
   assert.throws(() => G.confirmReady(active(), "a", T0), /запасной/);
-  const s = G.advanceGauntlet(active(), T0 + 5 * MIN).state;
-  const r = G.confirmReady(s, "a", T0 + 5 * MIN);
-  assert.throws(() => G.confirmReady(r.state, "a", T0 + 5 * MIN), /уже подтвердили/);
+  const s = G.advanceGauntlet(active(), PREP_END).state;
+  const r = G.confirmReady(s, "a", PREP_END);
+  assert.throws(() => G.confirmReady(r.state, "a", PREP_END), /уже подтвердили/);
 });
 
 test("призы: 500 за первую дуэль, 1000 за вторую, решающая без приза; победитель последней выигрывает режим", () => {
-  let s = G.advanceGauntlet(active(), T0 + 5 * MIN).state;
-  s = G.advanceGauntlet(s, T0 + 6 * MIN).state;
-  s = G.finishDuel(s, "a", T0 + 7 * MIN);
+  let s = G.advanceGauntlet(active(), PREP_END).state;
+  s = G.advanceGauntlet(s, DUEL_START).state;
+  const end1 = DUEL_START + MIN;
+  s = G.finishDuel(s, "a", end1);
   assert.equal(s.prizes.a, 500);
   assert.equal(s.stage, "prep");
-  assert.equal(s.stageEndsAt, T0 + 12 * MIN, "вторая прокачка 5 минут");
-  s = G.advanceGauntlet(s, T0 + 12 * MIN).state;
-  s = G.advanceGauntlet(s, T0 + 13 * MIN).state;
-  s = G.finishDuel(s, "b", T0 + 14 * MIN);
+  assert.equal(s.stageEndsAt, end1 + PREP_MS, "вторая прокачка 7 минут");
+  const prep2 = end1 + PREP_MS;
+  s = G.advanceGauntlet(s, prep2).state;
+  s = G.advanceGauntlet(s, prep2 + RESERVE_MS).state;
+  const end2 = prep2 + RESERVE_MS + MIN;
+  s = G.finishDuel(s, "b", end2);
   assert.deepEqual(s.prizes, { a: 500, b: 1000 });
   assert.equal(s.stage, "prep");
-  s = G.advanceGauntlet(s, T0 + 19 * MIN).state;
-  s = G.advanceGauntlet(s, T0 + 20 * MIN).state;
-  s = G.finishDuel(s, "b", T0 + 21 * MIN);
+  const prep3 = end2 + PREP_MS;
+  s = G.advanceGauntlet(s, prep3).state;
+  s = G.advanceGauntlet(s, prep3 + RESERVE_MS).state;
+  s = G.finishDuel(s, "b", prep3 + RESERVE_MS + MIN);
   assert.equal(s.status, "finished");
   assert.equal(s.stage, "done");
   assert.equal(s.winner, "b", "побеждает тот, кто выиграл последнюю дуэль");
@@ -95,10 +104,10 @@ test("долгое молчание сервера проходит все эт�
 
 test("таймер прокачки и запасной минуты видно, в дуэли таймера нет", () => {
   const s = active();
-  assert.equal(G.gauntletTimeLeft(s, T0 + MIN), 4 * MIN);
-  assert.equal(G.gauntletTimeLeft(G.advanceGauntlet(s, T0 + 5 * MIN).state, T0 + 5 * MIN), MIN);
-  const duel = G.advanceGauntlet(G.advanceGauntlet(s, T0 + 6 * MIN).state, T0 + 6 * MIN).state;
-  assert.equal(G.gauntletTimeLeft(duel, T0 + 6 * MIN), null);
+  assert.equal(G.gauntletTimeLeft(s, T0 + MIN), PREP_MS - MIN);
+  assert.equal(G.gauntletTimeLeft(G.advanceGauntlet(s, PREP_END).state, PREP_END), RESERVE_MS);
+  const duel = G.advanceGauntlet(G.advanceGauntlet(s, DUEL_START).state, DUEL_START).state;
+  assert.equal(G.gauntletTimeLeft(duel, DUEL_START), null);
 });
 
 test("рынок и обмен закрыты только для активного режима", () => {
@@ -116,10 +125,10 @@ test("сдача режима на любом этапе: соперник по�
   assert.equal(forfeitPrep.winner, "b", "сдавшийся проигрывает, побеждает соперник");
   assert.equal(G.gauntletBlocksTrade(forfeitPrep), false, "после сдачи рынок снова открыт");
 
-  const reserve = G.advanceGauntlet(active(), T0 + 5 * MIN).state;
+  const reserve = G.advanceGauntlet(active(), PREP_END).state;
   assert.equal(G.forfeitGauntlet(reserve, "b").winner, "a", "сдаёт второй — побеждает первый");
 
-  const duelState = { ...G.advanceGauntlet(G.advanceGauntlet(active(), T0 + 5 * MIN).state, T0 + 6 * MIN).state, duelIndex: 1, prizes: { a: 500, b: 0 }, wins: { a: 1, b: 0 } };
+  const duelState = { ...G.advanceGauntlet(G.advanceGauntlet(active(), PREP_END).state, DUEL_START).state, duelIndex: 1, prizes: { a: 500, b: 0 }, wins: { a: 1, b: 0 } };
   const quit = G.forfeitGauntlet(duelState, "b");
   assert.equal(quit.winner, "a");
   assert.deepEqual(quit.prizes, { a: 500, b: 0 }, "призы за пройденные дуэли не теряются");

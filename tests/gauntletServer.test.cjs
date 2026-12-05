@@ -7,7 +7,7 @@ const { execFileSync, spawn } = require("node:child_process");
 
 /**
  * Интеграция режима «Пять минут»: настоящий сервер и SQLite во временной папке.
- * SUMRAK_GAUNTLET_SCALE=0.01 сокращает этапы: прокачка 3 с, запасная минута 0,6 с.
+ * SUMRAK_GAUNTLET_SCALE=0.01 сокращает этапы: прокачка 4,2 с, запасная минута 0,6 с.
  */
 const temp = fs.mkdtempSync(path.join(os.tmpdir(), "sumrak-gauntlet-"));
 const PORT = 8990 + Math.floor(Math.random() * 90);
