@@ -34,7 +34,7 @@ function duelState({ a = {}, b = {}, pa = {}, pb = {} } = {}) {
   Object.assign(fa, { crit: 0, evade: 0, procs: {}, archmage: 0, magicMult: 1, coat: null, ...a });
   Object.assign(fb, { crit: 0, evade: 0, armor: 0, hp: 500, maxHp: 500, procs: {}, archmage: 0, magicMult: 1, coat: null, ...b });
   return {
-    id: "d1", a: fa, b: fb, turn: "a", round: 1, apLeft: 4, winner: null,
+    id: "d1", a: fa, b: fb, turn: "a", round: 1, winner: null,
     log: ["старт"], logTypes: [null], deadline: Date.now() + duel.DUEL_TURN_MS, seq: 0, hits: [],
   };
 }
@@ -62,7 +62,7 @@ test("смазка: масло расходуется из снимка и на�
   assert.equal(after.a.coat.oil, "fire");
   assert.equal(after.a.coat.rounds, 3);
   assert.equal(after.a.oils[0].count, 1, "одна бутылка осталась");
-  assert.equal(after.apLeft, 3, "смазка тратит действие");
+  assert.equal(after.turn, "a", "смазка не заканчивает ход, пока есть выносливость");
   assert.ok(after.log.some((l) => l.includes("смазывает клинок")));
 });
 
@@ -122,7 +122,7 @@ test("смазка острота: урон удара героя растёт �
 
 test("смазка кончается по срокам смены раунда", () => {
   const s = duelState({ a: { coat: { oil: "fire", power: 1, cut: 0, rounds: 1 } } });
-  s.turn = "b"; s.apLeft = 1; s.round = 1;
+  s.turn = "b"; s.round = 1;
   const after = duel.duelAction({ ...s, b: { ...s.b, procs: {} } }, "b", { type: "pass" }, Date.now());
   assert.equal(after.round, 2);
   assert.equal(after.a.coat, null, "смазка сошла на смене раунда");
@@ -154,21 +154,21 @@ test("проки клинка не срабатывают при промахе"
 /* ───────── Единение стихий ───────── */
 
 test("Единение стихий: на перезарядке приёма обычная атака магическая", () => {
-  const s = duelState({ a: { archmage: 5, cooldown: 2, magicMult: 1.15 } });
+  const s = duelState({ a: { archmage: 5, skillCds: { weapon: 2 }, magicMult: 1.15 } });
   const after = attack(s);
   assert.ok(after.hits.some((h) => h.kind === "dmg" && h.type === "magic"), "удар магический");
   assert.ok(!after.hits.some((h) => h.kind === "dmg" && h.type === "phys"));
-  const plain = attack(duelState({ a: { archmage: 5, cooldown: 0 } }));
+  const plain = attack(duelState({ a: { archmage: 5, skillCds: { weapon: 0 } } }));
   assert.ok(plain.hits.some((h) => h.type === "phys"), "без перезарядки удар физический");
 });
 
 test("Единение стихий: приём с шансом 25% накладывает горение с бонусом ×5 уровня", () => {
   /* Все броски 0.01: попадание, проки, 25% сработало, горение (< 0.5). */
   const s = duelState({ a: { archmage: 5 } });
-  s.a.cooldown = 0;
-  s.a.skill = { name: "Тест", intReq: 0, cooldown: 2, scaleMult: 1, scaleStat: "str" };
+  s.a.skillCds = { weapon: 0 };
+  s.a.skills = [{ id: "weapon", name: "Тест", source: "Тест", intReq: 0, cooldown: 2, scaleMult: 1, scaleStat: "str", statValue: 0 }];
   s.a.concentration = 5;
-  const after = withRandom(0.01, () => duel.duelAction(s, "a", { type: "technique" }, Date.now()));
+  const after = withRandom(0.01, () => duel.duelAction(s, "a", { type: "technique", id: "weapon" }, Date.now()));
   const burn = after.b.effects.find((e) => e.kind === "burn");
   assert.ok(burn, "горение от Единения стихий");
   assert.equal(burn.bonus, 4 * 5, "бонус ×5 уровня героя (уровень 4)");
@@ -177,9 +177,9 @@ test("Единение стихий: приём с шансом 25% наклад
 
 test("Единение стихий 10: горение до конца дуэли", () => {
   const s = duelState({ a: { archmage: 10 } });
-  s.a.skill = { name: "Тест", intReq: 0, cooldown: 2, scaleMult: 1, scaleStat: "str" };
+  s.a.skills = [{ id: "weapon", name: "Тест", source: "Тест", intReq: 0, cooldown: 2, scaleMult: 1, scaleStat: "str", statValue: 0 }];
   s.a.concentration = 5;
-  const after = withRandom(0.01, () => duel.duelAction(s, "a", { type: "technique" }, Date.now()));
+  const after = withRandom(0.01, () => duel.duelAction(s, "a", { type: "technique", id: "weapon" }, Date.now()));
   const burn = after.b.effects.find((e) => e.kind === "burn");
   assert.ok(burn && burn.rounds > 100, "срок до конца дуэли");
 });
@@ -190,12 +190,12 @@ test("тики v2: N ходов = N тиков, в начале хода нос�
   const s = duelState({});
   s.b.effects = [{ kind: "bleed", name: "Кровотечение", rounds: 3, value: 2, source: "a" }];
   /* Наложение без тика (эффект уже на цели, проверяем срок и тики по ходам). */
-  let state = { ...s, turn: "a", apLeft: 1 };
+  let state = { ...s, turn: "a" };
   let ticks = 0;
   for (let i = 0; i < 6; i += 1) {
     state = duel.duelAction(state, state.turn, { type: "pass" }, Date.now());
     ticks += state.hits.filter((h) => h.target === "b" && h.type === "bleed").length;
-    state = { ...state, apLeft: 1 };
+    state = { ...state };
   }
   assert.equal(ticks, 3, "три хода носителя — три тика");
   assert.equal(state.b.effects.length, 0, "срок вышел");
@@ -204,7 +204,7 @@ test("тики v2: N ходов = N тиков, в начале хода нос�
 test("тик горения срабатывает только в ход носителя", () => {
   const s = duelState({});
   s.b.effects = [{ kind: "burn", name: "Горение", rounds: 2, value: 3, source: "a" }];
-  s.turn = "a"; s.apLeft = 1;
+  s.turn = "a";
   const afterA = duel.duelAction(s, "a", { type: "pass" }, Date.now());
   assert.equal(afterA.turn, "b");
   assert.equal(afterA.hits.filter((h) => h.type === "fire").length, 1, "тик на ходе Бори");
@@ -246,8 +246,8 @@ test("подсказка атаки: проки клинка с шансом и 
 
 test("подсказка приёма: Единение стихий даёт части горения и обморожения с шансом 12,5%", () => {
   const s = duelState({ a: { archmage: 5 } });
-  s.a.skill = { name: "Тест", intReq: 0, cooldown: 2, scaleMult: 1, scaleStat: "str" };
-  const bd = duel.duelTechniqueBreakdown(s.a, s.b);
+  s.a.skills = [{ id: "weapon", name: "Тест", source: "Тест", intReq: 0, cooldown: 2, scaleMult: 1, scaleStat: "str", statValue: 0 }];
+  const bd = duel.duelTechniqueBreakdown(s.a, s.b, s.a.skills[0]);
   const fire = bd.procs.find((p) => p.type === "fire" && p.chance === 0.125);
   const ice = bd.procs.find((p) => p.type === "ice" && p.chance === 0.125);
   assert.ok(fire && fire.min === 20, "горение ×5 уровня");
@@ -255,7 +255,7 @@ test("подсказка приёма: Единение стихий даёт ч
 });
 
 test("подсказка атаки на перезарядке архимага: тип прямого урона — магический", () => {
-  const s = duelState({ a: { archmage: 5, cooldown: 1 } });
+  const s = duelState({ a: { archmage: 5, skillCds: { weapon: 1 } } });
   const bd = duel.duelAttackBreakdown(s.a, s.b, "normal");
   assert.equal(bd.direct[0].type, "magic");
 });

@@ -114,17 +114,17 @@ function duelFighters() {
 
 test("дуэль: приём бьёт той же формулой, что и в подземелье", () => {
   const { a, b } = duelFighters();
-  assert.ok(a.skill, "у посоха есть приём");
+  assert.ok(a.skills.length, "у посоха есть приём");
   /* Разброс урона убираем: формула сравнивается с максимумом оружия. */
   a.hit = [a.hit[1], a.hit[1]];
   /* Приём требует концентрации 1 (в начале дуэли её нет): задаём её явно. */
   a.concentration = 1;
   b.hp = 5000;
   b.maxHp = 5000;
-  const state = { id: "d1", a, b, turn: "a", round: 1, apLeft: 4, winner: null, log: [], deadline: Date.now() + 20_000, seq: 0 };
-  const result = withRandom(0.45, () => duel.duelAction(state, "a", { type: "technique" }, Date.now()));
+  const state = { id: "d1", a, b, turn: "a", round: 1, winner: null, log: [], deadline: Date.now() + 20_000, seq: 0 };
+  const result = withRandom(0.45, () => duel.duelAction(state, "a", { type: "technique", id: a.skills[0].id }, Date.now()));
 
-  const bonus = Math.round(battle.weaponTechniqueBonus(a.skillStat, a.skill.scaleMult));
+  const bonus = Math.round(battle.weaponTechniqueBonus(a.skills[0].statValue, a.skills[0].scaleMult));
   const plainHit = a.hit[1] + a.strFlat;
   const expected = Math.max(1, plainHit + bonus - Math.max(0, b.armor));
   assert.equal(b.hp - result.b.hp, expected, `урон приёма ${b.hp - result.b.hp}, ожидалось ${expected}`);
@@ -147,9 +147,9 @@ test("бонус приёма оружия: урон приёма + (ХАР × (
     equip: { ...emptyEquip(), mainHand: knife.uid },
   };
   const knifeFighter = duel.fighterFromPlayer("k", knifePlayer);
-  assert.equal(knifeFighter.skill.scaleStat, "agi", "нож требует ловкость");
-  assert.equal(knifeFighter.skillStat, 9, "ХАР ножа — ловкость героя, не интеллект");
-  assert.equal(battle.weaponTechniqueBonus(knifeFighter.skillStat, 2.2), (9 * (9 + 2.2)) / 2);
+  assert.equal(knifeFighter.skills[0].scaleStat, "agi", "нож требует ловкость");
+  assert.equal(knifeFighter.skills[0].statValue, 9, "ХАР ножа — ловкость героя, не интеллект");
+  assert.equal(battle.weaponTechniqueBonus(knifeFighter.skills[0].statValue, 2.2), (9 * (9 + 2.2)) / 2);
   // Множитель приёма входит линейно: +1 к нему даёт ХАР / 2 урона приёма (при ХАР 10 — +5).
   assert.equal(battle.weaponTechniqueBonus(11, 2.4), battle.weaponTechniqueBonus(10, 2.4), "ХАР 11 считается как 10");
   assert.equal(battle.weaponTechniqueBonus(10, 3.4) - battle.weaponTechniqueBonus(10, 2.4), 5);
@@ -163,7 +163,6 @@ test("дуэль: при обоюдной смерти побеждает тот
     b: { ...b, hp: hpB, maxHp: 100 },
     turn: "a",
     round: 2,
-    apLeft: 1,
     winner: null,
     log: [],
     deadline: Date.now() + 20_000,

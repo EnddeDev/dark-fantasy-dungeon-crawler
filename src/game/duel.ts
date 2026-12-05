@@ -26,12 +26,18 @@ import type { GearClass, Player } from "./types";
  * Выносливость, концентрация, виды удара, меткость, защита, приём, спец-приём архетипа,
  * проки клинка, масла, Единение стихий и периодический урон (тики v2) считаются так же, как в подземелье.
  */
+/** Приём, которым можно ударить: из оружия в руках или из дерева навыков (как в бою). */
 export interface DuelSkill {
+  id: string;
   name: string;
+  /** Откуда приём: оружие в руках или дерево навыков. */
+  source: string;
   intReq: number;
   cooldown: number;
   scaleMult: number;
   scaleStat: "str" | "agi" | "int";
+  /** Значение характеристики, которую требует приём (снимок на начало дуэли). */
+  statValue: number;
 }
 
 /** Удар одним оружием: диапазон урона, стоимость выносливости, вес для меткости. */
@@ -99,8 +105,6 @@ export interface DuelFighter {
   level: number;
   maxHp: number;
   hp: number;
-  /** Действий за ход: по одному за очко Ловкости, но не больше четырёх. */
-  ap: number;
   armor: number;
   hit: [number, number];
   strFlat: number;
@@ -110,8 +114,8 @@ export interface DuelFighter {
   weaponName: string;
   intStat: number;
   /** Значение характеристики, которую требует приём оружия (ХАР в формуле урона). */
-  skillStat: number;
-  skill: DuelSkill | null;
+  /** Все приёмы героя (как в бою). Выбирается любой, который не на перезарядке. */
+  skills: DuelSkill[];
   potions: number;
   /** Масла в сумке (снимок на начало дуэли). */
   oils: DuelOil[];
@@ -125,7 +129,8 @@ export interface DuelFighter {
   magicMult: number;
   /** Защита: +10 брони до начала своего следующего хода. */
   guard: boolean;
-  cooldown: number;
+  /** Перезарядка приёмов в ходах, по id приёма. */
+  skillCds: Record<string, number>;
   stamina: number;
   staminaMax: number;
   concentration: number;
@@ -159,7 +164,6 @@ export interface DuelState {
   b: DuelFighter;
   turn: DuelSide;
   round: number;
-  apLeft: number;
   winner: DuelSide | null;
   log: string[];
   /** Тип урона строки журнала (цвет, как в бою); null — обычная строка. Идёт параллельно log. */
@@ -174,7 +178,7 @@ export interface DuelState {
 
 export type DuelAction =
   | { type: "attack"; kind?: AttackKind }
-  | { type: "technique" }
+  | { type: "technique"; id: string }
   | { type: "archetype_skill" }
   | { type: "guard" }
   | { type: "potion" }
@@ -190,7 +194,6 @@ export const DUEL_GUARD_ARMOR = 10;
 export const DUEL_START_STAMINA_SHARE = 0.5;
 /** Иссушение: тик за ход носителя — доля макс. ОЗ цели (как DRAIN_SHARE в бою). */
 export const DUEL_DRAIN_SHARE = 0.06;
-const DUEL_MAX_AP = 4;
 const TECHNIQUE_CONCENTRATION = 1;
 const RISKY_CONCENTRATION = 1;
 const GUARD_CONCENTRATION = 2;
@@ -226,15 +229,17 @@ const DOT_TYPE: Record<"burn" | "bleed" | "poison" | "ice" | "drain", DamageNumb
 
 export function fighterFromPlayer(userId: string, player: Player): DuelFighter {
   const d = derived(player);
-  const skill = d.weaponSkill
-    ? {
-        name: d.weaponSkill.name,
-        intReq: d.weaponSkill.intReq,
-        cooldown: d.weaponSkill.cooldown,
-        scaleMult: d.weaponSkill.scaleMult,
-        scaleStat: d.weaponSkill.scaleStat as "str" | "agi" | "int",
-      }
-    : null;
+  /* Все приёмы из derived (оружие в руках и дерево навыков): у каждого свой порог ИНТ и перезарядка. */
+  const skills: DuelSkill[] = d.techniques.map((t) => ({
+    id: t.id,
+    name: t.name,
+    source: t.source ?? player.name,
+    intReq: t.intReq,
+    cooldown: t.cooldown,
+    scaleMult: t.scaleMult,
+    scaleStat: t.scaleStat as "str" | "agi" | "int",
+    statValue: player.stats[t.scaleStat as "str" | "agi" | "int"] ?? 0,
+  }));
   const hands: DuelHand[] = d.hands.length
     ? d.hands.map((h) => ({ lo: h.lo, hi: h.hi, cost: h.cost, power: h.power, cls: h.cls, name: h.name }))
     : [{ lo: d.hit[0], hi: d.hit[1], cost: STAMINA_UNARMED, power: (d.hit[0] + d.hit[1]) / 2, cls: "light", name: "кулаки" }];
@@ -270,7 +275,6 @@ export function fighterFromPlayer(userId: string, player: Player): DuelFighter {
     level: player.level,
     maxHp: d.maxHp,
     hp: d.maxHp,
-    ap: Math.max(1, Math.min(DUEL_MAX_AP, d.ap)),
     armor: d.armor,
     hit: d.hit,
     strFlat: d.strFlat,
@@ -279,8 +283,8 @@ export function fighterFromPlayer(userId: string, player: Player): DuelFighter {
     critDamage: d.critDamage,
     weaponName: d.weaponName,
     intStat: player.stats.int,
-    skillStat: d.weaponSkill ? player.stats[d.weaponSkill.scaleStat] : 0,
-    skill,
+    skills,
+    skillCds: {},
     potions: player.bag.potion_s ?? 0,
     oils,
     coat: null,
@@ -288,7 +292,6 @@ export function fighterFromPlayer(userId: string, player: Player): DuelFighter {
     archmage,
     magicMult,
     guard: false,
-    cooldown: 0,
     stamina: Math.floor(max * DUEL_START_STAMINA_SHARE),
     staminaMax: max,
     concentration: 0,
@@ -304,13 +307,28 @@ export function fighterFromPlayer(userId: string, player: Player): DuelFighter {
  * Дополняет состояние, сохранённое до появления новых полей (старые дуэли в базе).
  * Значения по умолчанию — грубые, но дуэль продолжается без поломки.
  */
+/** Формат дуэли до нескольких приёмов: один приём, перезарядка и действия за ход. */
+type LegacyFighter = DuelFighter & {
+  skill?: Omit<DuelSkill, "id" | "source" | "statValue"> | null;
+  skillStat?: number;
+  cooldown?: number;
+  ap?: number;
+};
+
 export function normalizeDuel(state: DuelState): DuelState {
   const fix = (f: DuelFighter): DuelFighter => {
+    /* Старые дуэли: один приём и общая перезарядка. Переводим в список приёмов с перезарядкой по id. */
+    const legacy = f as LegacyFighter;
+    const { skill: legacySkill, skillStat: legacyStat, cooldown: legacyCooldown, ap: _ap, ...rest } = legacy;
+    const skills: DuelSkill[] = f.skills ?? (legacySkill ? [{ ...legacySkill, id: "weapon", source: f.weaponName, statValue: legacyStat ?? 0 }] : []);
+    const skillCds: Record<string, number> = f.skillCds ?? (legacySkill ? { weapon: legacyCooldown ?? 0 } : {});
     const hands: DuelHand[] = f.hands ?? [
       { lo: f.hit[0], hi: f.hit[1], cost: STAMINA_UNARMED, power: (f.hit[0] + f.hit[1]) / 2, cls: "light", name: f.weaponName },
     ];
     return {
-      ...f,
+      ...(rest as DuelFighter),
+      skills,
+      skillCds,
       staminaMax: f.staminaMax ?? 100,
       stamina: f.stamina ?? 50,
       concentration: f.concentration ?? 0,
@@ -348,7 +366,6 @@ export function createDuel(
     b: fb,
     turn: "a",
     round: 1,
-    apLeft: fa.ap,
     winner: null,
     log: [first],
     logTypes: [null],
@@ -361,15 +378,15 @@ export function createDuel(
 const other = (side: DuelSide): DuelSide => (side === "a" ? "b" : "a");
 
 /**
- * Очерёдность ходов для полосы: текущий ход с остатком действий, затем стороны чередуются
- * с полным запасом действий каждой (как в основном бою). Пусто, когда дуэль окончена.
+ * Очерёдность для полосы: текущая сторона, затем соперник. Ход держится, пока есть выносливость на действие
+ * или пока игрок не передаст ход. Пусто, когда дуэль окончена.
  */
-export function duelTurnQueue(state: DuelState, n = 6): { side: DuelSide; ap: number }[] {
+export function duelTurnQueue(state: DuelState, n = 6): DuelSide[] {
   if (state.winner) return [];
-  const out: { side: DuelSide; ap: number }[] = [];
+  const out: DuelSide[] = [];
   let side = state.turn;
   for (let i = 0; i < n; i++) {
-    out.push({ side, ap: i === 0 ? Math.max(0, state.apLeft) : state[side].ap });
+    out.push(side);
     side = other(side);
   }
   return out;
@@ -418,7 +435,7 @@ function strongestHand(f: DuelFighter): DuelHand {
 }
 
 export function duelAttackCost(f: DuelFighter): number {
-  return f.hands.reduce((sum, h) => sum + h.cost, 0);
+  return Math.max(1, f.hands.reduce((sum, h) => sum + h.cost, 0));
 }
 
 export function duelTechniqueCost(f: DuelFighter): number {
@@ -621,10 +638,9 @@ function finishTurn(state: DuelState, now: number): void {
   fighter.guard = false;
   fighter.invulnerable = false;
   fighter.stamina = Math.min(fighter.staminaMax, fighter.stamina + STAMINA_TURN_RECOVERY);
-  fighter.cooldown = Math.max(0, fighter.cooldown - 1);
+  fighter.skillCds = Object.fromEntries(Object.entries(fighter.skillCds).map(([k, v]) => [k, Math.max(0, v - 1)]));
   /* Тики v2: периодика срабатывает в начале хода носителя. */
   tickSide(state, next);
-  state.apLeft = fighter.ap;
   state.deadline = now + DUEL_TURN_MS;
   checkWinner(state);
   if (state.winner) state.deadline = 0;
@@ -840,14 +856,13 @@ export function duelAction(state0: DuelState, side: DuelSide, action: DuelAction
     return b;
   };
 
-  let costsAction = true;
   switch (action.type) {
     case "attack": {
       const kind = action.kind ?? "normal";
       actor.stamina -= duelAttackCost(actor);
       actor.concentration = clampConcentration(actor.concentration + duelConcentrationDelta(action));
       /* Единение стихий: приём на перезарядке — обычная атака магическая. */
-      const magic = actor.archmage >= 5 && actor.cooldown > 0;
+      const magic = actor.archmage >= 5 && onCooldown(actor);
       let shield = takeShield();
       for (const hand of actor.hands) {
         const r = strike(actor, target, { label: `удар (${hand.name})`, kind, hand, bonus: shield, magic });
@@ -860,8 +875,8 @@ export function duelAction(state0: DuelState, side: DuelSide, action: DuelAction
       break;
     }
     case "technique": {
-      const skill = actor.skill!;
-      const bonus = Math.round(weaponTechniqueBonus(actor.skillStat, skill.scaleMult));
+      const skill = actor.skills.find((x) => x.id === action.id)!;
+      const bonus = Math.round(weaponTechniqueBonus(skill.statValue, skill.scaleMult));
       actor.stamina -= duelTechniqueCost(actor);
       actor.concentration = clampConcentration(actor.concentration - TECHNIQUE_CONCENTRATION);
       const r = strike(actor, target, {
@@ -871,7 +886,7 @@ export function duelAction(state0: DuelState, side: DuelSide, action: DuelAction
       });
       target.hp -= r.dmg;
       recordStrike(state, other(side), r, "phys");
-      actor.cooldown = skill.cooldown;
+      actor.skillCds[skill.id] = skill.cooldown;
       say(state, r.text);
       if (r.outcome === "hit") applyOnHit(state, side, true);
       break;
@@ -882,8 +897,7 @@ export function duelAction(state0: DuelState, side: DuelSide, action: DuelAction
       break;
     }
     case "guard": {
-      /* Защита не тратит действие хода: повторять можно, пока хватает выносливости. */
-      costsAction = false;
+      /* Защита не заканчивает ход: повторять можно, пока хватает выносливости. */
       actor.stamina -= STAMINA_GUARD;
       actor.concentration = clampConcentration(actor.concentration + GUARD_CONCENTRATION);
       actor.guard = true;
@@ -910,8 +924,6 @@ export function duelAction(state0: DuelState, side: DuelSide, action: DuelAction
     }
     case "pass": {
       say(state, `${actor.name} заканчивает ход.`);
-      state.apLeft = 0;
-      costsAction = false;
       break;
     }
     case "flee": {
@@ -925,13 +937,15 @@ export function duelAction(state0: DuelState, side: DuelSide, action: DuelAction
     }
   }
 
-  if (costsAction) state.apLeft -= 1;
   state.seq += 1;
   if (checkWinner(state)) {
     state.deadline = 0;
     return state;
   }
-  if (state.apLeft <= 0) finishTurn(state, now);
+  /* Ход не кончается по счёту действий: он длится, пока есть выносливость на действие, или пока игрок не передаст ход.
+     Время на ход (20 секунд) начинается заново после каждого действия. */
+  if (action.type === "pass" || !duelCanAct(state, side)) finishTurn(state, now);
+  else state.deadline = now + DUEL_TURN_MS;
   return state;
 }
 
@@ -1043,7 +1057,7 @@ export function duelAttackBreakdown(
   defender: DuelFighter,
   kind: AttackKind,
 ): { direct: AttackDamagePart[]; procs: AttackDamagePart[] } {
-  const magic = attacker.archmage >= 5 && attacker.cooldown > 0;
+  const magic = attacker.archmage >= 5 && onCooldown(attacker);
   let min = 0;
   let max = 0;
   attacker.hands.forEach((hand, i) => {
@@ -1081,9 +1095,9 @@ export function duelAttackBreakdown(
 export function duelTechniqueBreakdown(
   attacker: DuelFighter,
   defender: DuelFighter,
+  skill: DuelSkill,
 ): { direct: AttackDamagePart[]; procs: AttackDamagePart[] } {
-  const skill = attacker.skill;
-  const bonus = skill ? Math.round(weaponTechniqueBonus(attacker.skillStat, skill.scaleMult)) : 0;
+  const bonus = Math.round(weaponTechniqueBonus(skill.statValue, skill.scaleMult));
   const shield = attacker.bulwarkBonus;
   const coat = coatParts(attacker);
   const notes = [procNote(attacker), coat.note].filter(Boolean).join(" ");
@@ -1214,9 +1228,11 @@ export function duelActionError(state: DuelState, side: DuelSide, action: DuelAc
       return null;
     }
     case "technique": {
-      if (!actor.skill) return "У оружия нет приёма";
-      if (actor.intStat < actor.skill.intReq) return `Нужен Интеллект ${actor.skill.intReq}`;
-      if (actor.cooldown > 0) return `Приём перезаряжается ещё ${actor.cooldown}`;
+      const skill = actor.skills.find((x) => x.id === action.id);
+      if (!skill) return actor.skills.length ? "Такого приёма у героя нет" : "У героя нет приёмов";
+      if (actor.intStat < skill.intReq) return `Нужен Интеллект ${skill.intReq}`;
+      const cd = actor.skillCds[skill.id] ?? 0;
+      if (cd > 0) return `Приём перезаряжается ещё ${cd}`;
       const cost = duelTechniqueCost(actor);
       if (actor.stamina < cost) return `Не хватает выносливости: нужно ${cost}, есть ${actor.stamina}`;
       if (actor.concentration < TECHNIQUE_CONCENTRATION) {
@@ -1249,4 +1265,23 @@ export function duelActionError(state: DuelState, side: DuelSide, action: DuelAc
     default:
       return "Неизвестное действие";
   }
+}
+
+/** Есть ли у бойца перезарядка приёма: тогда обычный удар с Единением стихий считается магическим. */
+export function onCooldown(f: DuelFighter): boolean {
+  return Object.values(f.skillCds).some((v) => v > 0);
+}
+
+/** Может ли сторона сделать хоть одно действие за свой ход. Если нет, ход переходит сопернику сам. */
+export function duelCanAct(state: DuelState, side: DuelSide): boolean {
+  const actor = state[side];
+  const candidates: DuelAction[] = [
+    { type: "attack", kind: "normal" },
+    { type: "guard" },
+    { type: "potion" },
+    ...actor.oils.map((o): DuelAction => ({ type: "oil", id: o.id })),
+    ...actor.skills.map((x): DuelAction => ({ type: "technique", id: x.id })),
+    ...(actor.archetype ? [{ type: "archetype_skill" } as DuelAction] : []),
+  ];
+  return candidates.some((a) => !duelActionError(state, side, a));
 }

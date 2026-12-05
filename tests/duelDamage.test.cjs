@@ -32,7 +32,7 @@ function duelState(extraA = {}, extraB = {}) {
   const a = { ...duel.fighterFromPlayer("a", pa), ...extraA };
   const b = { ...duel.fighterFromPlayer("b", player({ name: "Боря" })), ...extraB };
   return {
-    id: "d1", a, b, turn: "a", round: 1, apLeft: 4, winner: null, log: [],
+    id: "d1", a, b, turn: "a", round: 1, winner: null, log: [],
     deadline: Date.now() + duel.DUEL_TURN_MS, seq: 0, hits: [],
   };
 }
@@ -70,13 +70,13 @@ test("события сбрасываются перед каждым дейст
   const s = duelState();
   const first = withRandom(0.01, () => duel.duelAction(s, "a", { type: "attack", kind: "normal" }, Date.now()));
   assert.ok(first.hits.length > 0);
-  const next = duel.duelAction({ ...first, turn: "a", apLeft: 2 }, "a", { type: "guard" }, Date.now());
+  const next = duel.duelAction({ ...first, turn: "a" }, "a", { type: "guard" }, Date.now());
   assert.deepEqual(next.hits, [], "защита не наносит урона и не оставляет старых событий");
 });
 
 test("горение на ходу: тик огнём у получившего", () => {
   const s = duelState({}, { effects: [{ kind: "burn", name: "Горение", rounds: 2, value: 3, source: "b" }] });
-  s.turn = "a"; s.apLeft = 1;
+  s.turn = "a";
   /* Ход Аниного конца: начинается ход Бори — тик горения на нём. */
   const after = duel.duelAction(s, "a", { type: "pass" }, Date.now());
   const burn = after.hits.find((h) => h.type === "fire");
@@ -88,7 +88,7 @@ test("горение на ходу: тик огнём у получившего"
 test("иссушение: чистый урон у цели и лечение иссушающего", () => {
   const s = duelState({}, { effects: [{ kind: "drain", name: "Иссушение", rounds: 2, value: 0, source: "a" }] });
   s.a.hp = Math.max(1, s.a.maxHp - 30);
-  s.turn = "a"; s.apLeft = 1;
+  s.turn = "a";
   const after = duel.duelAction(s, "a", { type: "pass" }, Date.now());
   const pure = after.hits.find((h) => h.type === "pure");
   assert.ok(pure, "чистый урон виден числом");

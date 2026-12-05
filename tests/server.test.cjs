@@ -287,6 +287,12 @@ test("server: duel challenge, 20 second turn and actions", async () => {
   const hit = await api("POST", `/duels/${pending.id}/action`, a.token, { action: { type: "attack" } });
   assert.equal(hit.status, 200);
   assert.ok(hit.data.duel.state.log.length >= 2);
+  /* Ход не заканчивается после удара: он продолжается, пока игрок не передаст его пасом. */
+  assert.equal(hit.data.duel.state.turn, "a", "после удара ход ещё у игрока");
+
+  const pass = await api("POST", `/duels/${pending.id}/action`, a.token, { action: { type: "pass" } });
+  assert.equal(pass.status, 200, JSON.stringify(pass.data));
+  assert.equal(pass.data.duel.state.turn, "b", "пас передаёт ход сопернику");
 
   const guard = await api("POST", `/duels/${pending.id}/action`, b.token, { action: { type: "guard" } });
   assert.equal(guard.status, 200);
