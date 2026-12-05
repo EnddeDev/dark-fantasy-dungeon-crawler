@@ -63,10 +63,50 @@ test("дерево навыков: варвар — три ветки по 13 у
   assert.equal(tiles.length, nodes + 1, `${nodes} плиток узлов и корень-архетип`);
 });
 
-test("дерево навыков: описание узла открывается по нажатию, без выбора — подсказка", () => {
+test("дерево навыков: без выбора стоит подсказка про окно узла и архетип", () => {
   const p = { ...PlayerFactory.createInitial(), archetype: "bulwark", level: 15, skillRanks: {} };
   const html = render(p);
-  assert.ok(html.includes("Нажмите на узел или на архетип"), "без выбора стоит подсказка");
+  assert.ok(html.includes("Нажмите на узел, чтобы открыть его описание и прокачку"), "без выбора стоит подсказка");
+});
+
+test("дерево навыков: на плитках нет кнопок «−» и «+1»", () => {
+  const p = { ...PlayerFactory.createInitial(), archetype: "bulwark", level: 15, skillRanks: {} };
+  const html = render(p);
+  assert.ok(!html.includes("Повысить ранг"), "кнопки «+1» на плитках нет");
+  assert.ok(!html.includes("Снизить ранг"), "кнопки «−» на плитках нет");
+  assert.ok(!html.includes(">+1<"), "текст «+1» на плитках не выводится");
+  assert.ok(!html.includes(">−<"), "текст «−» на плитках не выводится");
+});
+
+test("окно навыка: описание текущего и следующего ранга, без открытого узла — только следующий", () => {
+  const { SkillNodeBody } = load("src/components/SkillsPanel.tsx", "skills-panel-body");
+  const { skillNodeText } = archetypeSkills;
+  const node = archetypeSkills.skillBranchesOf("bulwark")[0].nodes[0];
+  const base = { ...PlayerFactory.createInitial(), archetype: "bulwark", level: 15 };
+  const zero = renderToStaticMarkup(React.createElement(SkillNodeBody, { node, player: { ...base, skillRanks: {} } }));
+  assert.ok(zero.includes("Что даёт"), "при нуле — блок «Что даёт»");
+  assert.ok(zero.includes(skillNodeText(node, 1)), "описание первого ранга");
+  assert.ok(!zero.includes("Сейчас, ранг"), "при нуле блока «Сейчас» нет");
+  const one = renderToStaticMarkup(React.createElement(SkillNodeBody, { node, player: { ...base, skillRanks: { [node.id]: 1 } } }));
+  assert.ok(one.includes("Сейчас, ранг 1"), "при ранге 1 показан текущий ранг");
+  assert.ok(one.includes(skillNodeText(node, 1)), "описание текущего ранга");
+  assert.ok(one.includes(skillNodeText(node, 2)), "описание следующего ранга");
+});
+
+test("окно навыка: прокачка заблокирована без открытого родителя, с причиной и названием родителя", () => {
+  const { skillNodeRankState } = load("src/components/SkillsPanel.tsx", "skills-panel-rank");
+  const branch = archetypeSkills.skillBranchesOf("bulwark")[0];
+  const child = branch.nodes.find((n) => archetypeSkills.skillParentIds(n).length > 0);
+  const parent = archetypeSkills.skillNodeById(archetypeSkills.skillParentIds(child)[0]);
+  const base = { ...PlayerFactory.createInitial(), archetype: "bulwark", level: 15 };
+  const locked = skillNodeRankState(child, { ...base, skillRanks: {} });
+  assert.equal(locked.canUp, false, "без родителя прокачать нельзя");
+  assert.ok(locked.reason.includes(parent.name), "причина называет открываемый узел");
+  const open = skillNodeRankState(child, { ...base, skillRanks: { [parent.id]: 1 } });
+  assert.equal(open.canUp, true, "с родителем и свободными очками прокачка доступна");
+  assert.equal(open.canDown, false, "ранг 0 понизить нельзя");
+  const broke = skillNodeRankState(child, { ...base, level: 1, skillRanks: { [parent.id]: 1 } });
+  assert.equal(broke.canUp, false, "без очков прокачка недоступна");
 });
 
 test("дерево навыков: ранги отображаются на плитках, закрытые узлы приглушены", () => {
