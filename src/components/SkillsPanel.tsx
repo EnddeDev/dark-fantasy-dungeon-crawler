@@ -73,38 +73,35 @@ export function SkillsPanel({
         уровень выше 5; на 15 уровне — 10. Полное дерево стоит 36 очков, выбор важнее.
       </p>
 
-      <div className="mt-4 overflow-x-auto pb-2">
-        <div className="min-w-max">
-          <div className="flex flex-col items-center">
-            <button
-              type="button"
-              onClick={() => setSelected(ARCHETYPE_KEY)}
-              aria-pressed={selected === ARCHETYPE_KEY}
-              title={`Спец-приём: ${archetype.special.name}`}
-              className={`border-2 border-flamedim bg-black/40 px-6 py-2 text-center transition-colors hover:bg-flame/10 ${
-                selected === ARCHETYPE_KEY ? "ring-1 ring-flamehi" : ""
-              }`}
-            >
-              <div className="font-display text-[0.95rem] uppercase tracking-[0.12em] text-flamehi">{archetype.name}</div>
-              <div className="font-mono text-[0.75rem] text-mute">корень · спец-приём</div>
-            </button>
-            <div className={`h-5 w-px ${LINE}`} />
-          </div>
+      <div className="mt-4">
+        <div className="flex flex-col items-center">
+          <button
+            type="button"
+            onClick={() => setSelected(ARCHETYPE_KEY)}
+            aria-pressed={selected === ARCHETYPE_KEY}
+            title={`Спец-приём: ${archetype.special.name}`}
+            className={`border-2 border-flamedim bg-black/40 px-6 py-2 text-center transition-colors hover:bg-flame/10 ${
+              selected === ARCHETYPE_KEY ? "ring-1 ring-flamehi" : ""
+            }`}
+          >
+            <div className="font-display text-[0.95rem] uppercase tracking-[0.12em] text-flamehi">{archetype.name}</div>
+            <div className="font-mono text-[0.75rem] text-mute">корень · спец-приём</div>
+          </button>
+          <div className={`h-5 w-px ${LINE}`} />
+        </div>
 
-          <div className="flex items-start justify-center">
-            {branches.map((branch, i) => (
-              <BranchColumn
-                key={branch.id}
-                branch={branch}
-                player={player}
-                selected={selected}
-                onSelect={setSelected}
-                onRank={onRank}
-                isFirst={i === 0}
-                isLast={i === branches.length - 1}
-              />
-            ))}
-          </div>
+        {/* Ветки друг под другом: одно дерево «Кровавого пути» шире колонки, три в ряд не помещались. */}
+        <div className="flex flex-col gap-6">
+          {branches.map((branch) => (
+            <BranchCard
+              key={branch.id}
+              branch={branch}
+              player={player}
+              selected={selected}
+              onSelect={setSelected}
+              onRank={onRank}
+            />
+          ))}
         </div>
       </div>
 
@@ -124,46 +121,37 @@ export function SkillsPanel({
   );
 }
 
-function BranchColumn({
+function BranchCard({
   branch,
   player,
   selected,
   onSelect,
   onRank,
-  isFirst,
-  isLast,
 }: {
   branch: SkillBranchDef;
   player: Player;
   selected: string | null;
   onSelect: (id: string) => void;
   onRank: (nodeId: string, rank: number) => void;
-  isFirst: boolean;
-  isLast: boolean;
 }) {
   const tileProps = { player, selected, onSelect, onRank };
-  const header = (
-    <div className="text-center">
-      <div className="font-display text-[1rem] uppercase tracking-[0.1em] text-parch">{branch.name}</div>
-      <p className="mt-1 max-w-[16rem] text-[0.82rem] leading-snug text-parch/70">{branch.desc}</p>
-    </div>
-  );
   return (
-    <div className="relative flex flex-col items-center px-3">
-      {/* Горизонтальная линия между ветками: от центра первой до центра последней. */}
-      <div
-        className={`absolute top-0 h-px ${LINE}`}
-        style={{ left: isFirst ? "50%" : 0, right: isLast ? "50%" : 0 }}
-      />
-      <div className={`h-5 w-px ${LINE}`} />
-      {header}
-      <div className={`h-4 w-px ${LINE}`} />
-      {BLOOD_LIKE_BRANCHES.includes(branch.id) ? (
-        <BloodTree branch={branch} tileProps={tileProps} />
-      ) : (
-        <StandardBranch branch={branch} tileProps={tileProps} />
-      )}
-    </div>
+    <section className="border border-line/60 bg-black/20 px-3 py-4">
+      <div className="text-center">
+        <div className="font-display text-[1rem] uppercase tracking-[0.1em] text-parch">{branch.name}</div>
+        <p className="mx-auto mt-1 max-w-2xl text-[0.82rem] leading-snug text-parch/70">{branch.desc}</p>
+      </div>
+      {/* Прокрутка только у дерева и только на узком экране; центрирование сохраняется, пока дерево помещается. */}
+      <div className="mt-4 overflow-x-auto pb-2">
+        <div className="mx-auto w-max">
+          {BLOOD_LIKE_BRANCHES.includes(branch.id) ? (
+            <BloodTree branch={branch} tileProps={tileProps} />
+          ) : (
+            <StandardBranch branch={branch} tileProps={tileProps} />
+          )}
+        </div>
+      </div>
+    </section>
   );
 }
 

@@ -122,14 +122,16 @@ test("«Развитие»: без уровня и опыта; вкладки и
   for (const stat of ["Сила", "Ловкость", "Интеллект"]) assert.ok(html.includes(stat), `характеристика «${stat}»`);
 });
 
-test("навыки: каждая ветка — отдельная строка", () => {
+test("навыки: каждая ветка — отдельный блок под предыдущей", () => {
   const { SkillsPanel } = load("src/components/SkillsPanel.tsx", "skills-panel");
   const html = renderToStaticMarkup(React.createElement(SkillsPanel, {
     player: makePlayer({ archetype: "bulwark", level: 8, skillRanks: {} }), onRank: noop,
   }));
-  /* Дерево как на картинке: корень сверху, три ветки-колонки рядом, узлы цепочкой с линиями. */
-  assert.ok(html.includes("items-start justify-center"), "ветки колонками в ряд, от корня");
-  assert.ok(!html.includes('class="mt-3 flex flex-col gap-3"'), "не списком строк");
+  /* Корень сверху, ветки друг под другом (дерево «Кровавого пути» шире колонки: в ряд они не помещаются). */
+  assert.ok(html.includes("flex flex-col gap-6"), "ветки стоят друг под другом");
+  assert.ok(!html.includes("items-start justify-center"), "ветки не в ряд");
+  assert.ok(!html.includes("min-w-max"), "вся панель не прокручивается по горизонтали");
+  assert.ok(html.includes("overflow-x-auto"), "прокрутка только у дерева каждой ветки");
   /* Ветки «Ответ» и «Приговор» удалены; «Стена» и «Священный свет» — дерево как у «Кровавого пути», обычных веток у бастиона нет. Старое: «Стена» — дерево как у варвара. */
   assert.equal((html.match(/grid-cols-2/g) || []).length, 0, "обычных веток у бастиона нет: обе ветки — дерево как у «Кровавого пути»");
 });
