@@ -664,6 +664,7 @@ export interface WeaponSkillDef {
     | "precise_lunge" | "split_blow" | "master_strike" | "nagi_sweep"
     | "ice_spike" | "fire_wall" | "elemental_vortex" | "flame_line" | "grand_scroll"
     | "black_mark" | "frost_sacrifice" | "blood_seal" | "forbidden_word"
+    | "frost_key" | "cursed_gaze" | "abyss_seal" | "life_thread" | "last_breath" | "life_harvest"
     | TechniqueEffect;
   desc: string;
   /** Приём магический: урон считается магическим (посох и волшебная палочка). */
@@ -1428,6 +1429,13 @@ const ARCHETYPE_TECHNIQUES: WeaponSkillDef[] = [
   { id: "frost_sacrifice", name: "Ледяная жертва", intReq: 4, cooldown: 3, scaleStat: "int", scaleMult: 2.4, effect: "frost_sacrifice", magic: true, desc: "Урон оружия + 2.4×ИНТ; обморожение на герое и враге на 2 раунда." },
   { id: "blood_seal", name: "Кровавая печать", intReq: 4, cooldown: 3, scaleStat: "int", scaleMult: 2.0, effect: "blood_seal", magic: true, desc: "Урон оружия + 2.0×ИНТ; герой теряет 10% макс. ОЗ; кровотечение на враге на 3 раунда." },
   { id: "forbidden_word", name: "Запретное слово", intReq: 5, cooldown: 4, scaleStat: "int", scaleMult: 3.0, effect: "forbidden_word", magic: true, desc: "Урон оружия + 3.0×ИНТ; яд на герое на 2 раунда; на враге проклятие, обморожение и кровотечение на 2 раунда." },
+  /* Колдун: ветки «Тёмный отпечаток» (проклятие и холод) и «Живучесть» (лечение от приёмов). */
+  { id: "frost_key", name: "Ледяной ключ", intReq: 4, cooldown: 3, scaleStat: "int", scaleMult: 2.2, effect: "frost_key", magic: true, desc: "Урон оружия + 2.2×ИНТ; обморожение на 2 раунда; если на враге есть проклятие, оно продлевается на 2 раунда." },
+  { id: "cursed_gaze", name: "Проклятый взгляд", intReq: 4, cooldown: 3, scaleStat: "int", scaleMult: 1.8, effect: "cursed_gaze", magic: true, desc: "Урон оружия + 1.8×ИНТ; проклятие на 3 раунда; если враг уже заморожен, урон ×1.3." },
+  { id: "abyss_seal", name: "Печать бездны", intReq: 5, cooldown: 4, scaleStat: "int", scaleMult: 3.0, effect: "abyss_seal", magic: true, desc: "Урон оружия + 3.0×ИНТ; проклятие и обморожение на 3 раунда; урон по проклятому врагу ×1.5." },
+  { id: "life_thread", name: "Жизненная нить", intReq: 4, cooldown: 3, scaleStat: "int", scaleMult: 2.4, effect: "life_thread", desc: "Урон оружия + 2.4×ИНТ сквозь броню; лечит 20% урона; при ОЗ ниже 50% лечение удваивается." },
+  { id: "last_breath", name: "Последний вздох", intReq: 4, cooldown: 3, scaleStat: "int", scaleMult: 2.0, effect: "last_breath", desc: "Урон оружия + 2.0×ИНТ; при ОЗ ниже 30% урон ×1.5; лечит 15% урона." },
+  { id: "life_harvest", name: "Жатва жизни", intReq: 5, cooldown: 4, scaleStat: "int", scaleMult: 3.0, effect: "life_harvest", desc: "Урон оружия + 3.0×ИНТ сквозь броню; лечит 30% урона; если ОЗ врага ниже 30%, урон ×1.5." },
   /* Кровавый путь (колдун). Эффекты пока не реализованы в бою: приём пока наносит обычный урон. */
   { id: "blood_oath", name: "Клятва крови", intReq: 4, cooldown: 3, scaleStat: "int", scaleMult: 1.5, effect: "blood_oath", desc: "Урон оружия; снимает 25% текущего ОЗ, атака +25% на 3 хода." },
   { id: "blood_veil", name: "Кровяной покров", intReq: 4, cooldown: 4, scaleStat: "int", scaleMult: 2.0, effect: "blood_veil", desc: "Барьер на 2 хода, величина — удвоенный ИНТ. Стоит 5% макс. ОЗ." },
@@ -1474,7 +1482,7 @@ export const TECHNIQUE_POOL: Record<string, string[]> = {
   assassin_stiletto: ["death_mark", "twin_fangs", "opening_strike", "toxic_strike", "acid_spit", "venom_fog", "deadly_cocktail", "shadow_strike", "precise_strike", "veiled_lunge", "execution_dark", "poison_knife", "dagger_volley", "precise_throw", "blade_storm"],
   duelist_kusarigama: ["shadow_snare", "venom_chain", "empty_step", "hunt_snare", "hunt_cut", "trap_strike", "hunt_trap", "cross_strike", "blade_dance", "final_act", "grand_finale", "counter_lunge", "precise_lunge", "split_blow", "master_strike"],
   duelist_nagamaki: ["nagi_sweep", "hunt_snare", "hunt_cut", "trap_strike", "hunt_trap", "cross_strike", "blade_dance", "final_act", "grand_finale", "counter_lunge", "precise_lunge", "split_blow", "master_strike"],
-  warlock_scepter: ["pact_drain", "curse_brand", "soul_reprise", "blood_oath", "pact_call"],
+  warlock_scepter: ["pact_drain", "curse_brand", "soul_reprise", "blood_oath", "pact_call", "frost_key", "cursed_gaze", "abyss_seal", "life_thread", "last_breath", "life_harvest"],
   archmage_censer: ["word_creation", "warding_word", "scroll_tempest", "ice_spike", "fire_wall", "elemental_vortex", "flame_line", "grand_scroll", "black_mark", "frost_sacrifice", "blood_seal", "forbidden_word"],
   ...NEW_POOL_BY_BASE,
 };

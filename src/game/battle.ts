@@ -2094,13 +2094,18 @@ function armorShareNow(_b: BattleState, ws: WeaponSkillDef): number {
   if (ws.id === "bulwark_verdict") return 0.75;
   return 0.5;
 }
-/** Доля лечения высасывания: Отток пакта — 25%, Реприза души (×бонус Живучести при ОЗ ниже 50%). */
+/** Доля лечения высасывания: Отток пакта — 25%, Реприза души — 35% (Тёплая кровь Живучести добавляет к приёмам). */
+/** Приёмы Колдуна, которые лечат долю урона (Реприза, Отток и ветка «Живучесть»). */
+const WARLOCK_LEECH_EFFECTS = new Set<string>(["skill_leech", "last_breath", "life_thread", "life_harvest"]);
 function leechShareNow(b: BattleState, ws: WeaponSkillDef): number {
-  if (ws.id === "soul_reprise") {
-    const bonus = skOn(b, "vitality_tech") && b.p.hp < b.p.maxHp * 0.5 ? 1 + skv(b, "vitality_passive", "pct") / 100 : 1;
-    return 0.35 * bonus;
-  }
-  return 0.25;
+  let share = 0.25;
+  if (ws.id === "soul_reprise") share = 0.35;
+  else if (ws.id === "life_thread") share = b.p.hp < b.p.maxHp * 0.5 ? 0.4 : 0.2;
+  else if (ws.id === "last_breath") share = 0.15;
+  else if (ws.id === "life_harvest") share = 0.3;
+  /* Тёплая кровь (Живучесть P2): лечение от приёмов +%. */
+  if (skOn(b, "vitality_p2")) share *= 1 + skv(b, "vitality_p2", "pct") / 100;
+  return share;
 }
 /** Перо (Ученый P1): +% магического урона за созданные в бою свитки, до предела; Тонкое перо (N1) поднимает предел. */
 function quillBonusNow(b: BattleState): number {
@@ -2144,6 +2149,65 @@ function archSelfCost(b: BattleState, pct: number) {
   const before = b.p.hp;
   b.p.hp = Math.max(1, b.p.hp - Math.max(1, Math.round((b.p.maxHp * pct) / 100)));
   if (b.p.hp < before) push(b, `Плата приёма: −${before - b.p.hp} ОЗ.`, "p");
+}
+/** Тёмный отпечаток: обморожение на врага (без продления Ледяной корки Стихийного). */
+function warlockChillEnemy(b: BattleState, rounds: number) {
+  applyEnemyStatus(b, "chill", rounds, skillDotTick("chill", b.p.level, b.enemy.maxHp));
+}
+/** Глубокая печать (N1): проклятие от приёмов магией держится дольше. */
+function warlockCurseRounds(b: BattleState, base: number, magic: boolean): number {
+  return base + (magic && skOn(b, "brand_n1") ? skv(b, "brand_n1", "rounds") : 0);
+}
+/** Стылая печать (N2): обморожение от приёмов — шанс, что враг пропустит ход. */
+function brandFreezeRoll(b: BattleState) {
+  if (!skOn(b, "brand_n2") || b.enemy.hp <= 0) return;
+  if (Math.random() < skv(b, "brand_n2", "chance") / 100) {
+    b.enemy.statuses.stunAp = Math.min(4, b.enemy.statuses.stunAp + 1);
+    push(b, `Стылая печать: ${b.enemy.def.name} пропустит ход.`, "p");
+  }
+}
+/** Удар по проклятому врагу: Тёмная связь (P5, P6) лечит; Сцепка (P3) сокращает откат одного приёма на 1 раунд. */
+function brandCurseHitRiders(b: BattleState) {
+  if (b.enemy.hp <= 0 || (b.enemy.statuses.curse ?? 0) <= 0) return;
+  if (skOn(b, "brand_p5")) {
+    const pct = skv(b, "brand_p5", "pct") + (skOn(b, "brand_p6") && b.p.hp < b.p.maxHp * 0.5 ? skv(b, "brand_p6", "pct") : 0);
+    const heal = healPlayer(b, Math.max(1, Math.round((b.p.maxHp * pct) / 100)));
+    if (heal > 0) push(b, `Тёмная связь: +${heal} здоровья.`, "p");
+  }
+  if (skOn(b, "brand_p3") && Math.random() < skv(b, "brand_p3", "chance") / 100) {
+    const ready = Object.keys(b.p.techCds).filter((k) => b.p.techCds[k] > 0).sort((x, y) => b.p.techCds[y] - b.p.techCds[x]);
+    if (ready.length > 0) {
+      b.p.techCds[ready[0]] -= 1;
+      push(b, "Сцепка: откат приёма сокращён на 1 раунд.", "p");
+    }
+  }
+}
+/** Обычная атака после удара: Ответ жизни (N2) лечит долю урона; удар по проклятому врагу — Тёмная связь и Сцепка. */
+function warlockAttackRiders(b: BattleState, dealt: number) {
+  if (dealt <= 0) return;
+  if (skOn(b, "vitality_n2")) {
+    const heal = healPlayer(b, Math.max(1, Math.round((dealt * skv(b, "vitality_n2", "pct")) / 100)));
+    if (heal > 0) push(b, `Ответ жизни: +${heal} здоровья.`, "p");
+  }
+  brandCurseHitRiders(b);
+}
+/** Приём после удара: Холодная печать (P2) морозит от приёмов магией; Упорство (P3) даёт барьер при ОЗ ниже 30%; удар по проклятому врагу. */
+function warlockTechRiders(b: BattleState, ws: WeaponSkillDef, dealt: number) {
+  if (b.enemy.hp > 0 && skOn(b, "brand_p2") && techniqueHitKind({ magic: ws.magic, effect: ws.effect }) === "magic") {
+    if (Math.random() < skv(b, "brand_p2", "chance") / 100) {
+      warlockChillEnemy(b, 2);
+      push(b, `Холодная печать: ${b.enemy.def.name} обморожен.`, "p");
+    }
+  }
+  if (dealt > 0 && skOn(b, "vitality_p3") && b.p.hp < b.p.maxHp * 0.3) {
+    const gain = Math.round((b.p.maxHp * skv(b, "vitality_p3", "pct")) / 100);
+    if (gain > 0) {
+      b.p.barrier = (b.p.barrier ?? 0) + gain;
+      b.p.barrierMax = Math.max(b.p.barrierMax ?? 0, b.p.barrier);
+      push(b, `Упорство: барьер +${gain}.`, "p");
+    }
+  }
+  if (dealt > 0) brandCurseHitRiders(b);
 }
 /**
  * Приём магией: проки и наложения после удара.
@@ -2538,6 +2602,13 @@ function techniqueExtraMultNow(b: BattleState, ws: WeaponSkillDef, spentFury: nu
   if (skOn(b, "element_p3") && (b.enemy.statuses.burn ?? 0) > 0) m *= 1 + skv(b, "element_p3", "pct") / 100;
   if (skOn(b, "element_p4") && (b.enemy.statuses.chill ?? 0) > 0) m *= 1 + skv(b, "element_p4", "pct") / 100;
   if (ws.effect === "elemental_vortex" && (b.enemy.statuses.burn ?? 0) > 0 && (b.enemy.statuses.chill ?? 0) > 0) m *= 1.3;
+  /* Тёмный отпечаток: Ледяной расчёт (P4) — по замороженному; Проклятый взгляд ×1,3 по замороженному; Печать бездны ×1,5 по проклятому.
+     Живучесть: Последний вздох ×1,5 при ОЗ героя ниже 30%; Жатва жизни ×1,5 при ОЗ врага ниже 30%. */
+  if (skOn(b, "brand_p4") && (b.enemy.statuses.chill ?? 0) > 0) m *= 1 + skv(b, "brand_p4", "pct") / 100;
+  if (ws.effect === "cursed_gaze" && (b.enemy.statuses.chill ?? 0) > 0) m *= 1.3;
+  if (ws.effect === "abyss_seal" && (b.enemy.statuses.curse ?? 0) > 0) m *= 1.5;
+  if (ws.effect === "last_breath" && b.p.hp < b.p.maxHp * 0.3) m *= 1.5;
+  if (ws.effect === "life_harvest" && b.enemy.hp < b.enemy.maxHp * 0.3) m *= 1.5;
   /* Запретный: Тёмная слабость (N2) — по проклятому врагу; Сила отчаяния (P6) — при ОЗ героя ниже 50%. */
   if (skOn(b, "forbidden_n2") && (b.enemy.statuses.curse ?? 0) > 0) m *= 1 + skv(b, "forbidden_n2", "pct") / 100;
   if (skOn(b, "forbidden_p6") && b.p.hp < b.p.maxHp * 0.5) m *= 1 + skv(b, "forbidden_p6", "pct") / 100;
@@ -3440,7 +3511,8 @@ function calcWeaponRoll(
   /* Отравленная рана (Мастер ядов, P3): обычная атака по отравленному врагу. */
   if (!opts.skill && !opts.counter && skOn(b, "toxin_p3") && b.enemy.statuses.poison > 0) damageMult += skv(b, "toxin_p3", "pct") / 100;
   /* Навыки архетипа (дерево): Тяжесть, Живучесть, Тёмный отпечаток и первые удары хода и раунда. */
-  if (opts.skill && skOn(b, "vitality_passive") && b.p.hp < b.p.maxHp * 0.5) damageMult += skv(b, "vitality_passive", "pct") / 100;
+  if (opts.skill && skOn(b, "vitality_p1") && b.p.hp < b.p.maxHp * 0.5) damageMult += skv(b, "vitality_p1", "pct") / 100;
+  if (opts.skill && skOn(b, "vitality_p6") && b.p.hp < b.p.maxHp * 0.3) damageMult += skv(b, "vitality_p6", "pct") / 100;
   /* Берсерк: Бешенство (P2) — приёмы сильнее при ОЗ ниже 50%; Озлобление (P1) — обычная атака +% за стак. */
   if (opts.skill && skOn(b, "berserk_p2") && b.p.hp < b.p.maxHp * 0.5) damageMult += skv(b, "berserk_p2", "pct") / 100;
   /* Великан: Шкура из ран (P1) — обычная атака, Закалка боли (P2) — приёмы: +% за каждый негатив героя, до трёх. */
@@ -3448,9 +3520,9 @@ function calcWeaponRoll(
   if (!opts.skill && !opts.counter && skOn(b, "giant_p1")) damageMult += (giantNegs * skv(b, "giant_p1", "pct")) / 100;
   if (opts.skill && skOn(b, "giant_p2")) damageMult += (giantNegs * skv(b, "giant_p2", "pct")) / 100;
   if (!opts.skill && !opts.counter && skOn(b, "berserk_p1")) damageMult += (skc(b, "fury") * skv(b, "berserk_p1", "pct")) / 100;
-  if (opts.skill && skOn(b, "brand_passive") && b.enemy.statuses.curse > 0) {
-    const brandTwice = opts.tech === "curse_brand" && skOn(b, "brand_tech") ? 2 : 1;
-    damageMult += (skv(b, "brand_passive", "pct") / 100) * brandTwice;
+  if (opts.skill && skOn(b, "brand_p1") && b.enemy.statuses.curse > 0) {
+    const brandTwice = opts.tech === "curse_brand" && skOn(b, "brand_t1") ? 2 : 1;
+    damageMult += (skv(b, "brand_p1", "pct") / 100) * brandTwice;
   }
   const armorBonus = effectPower(b, "armor_damage") / 100 + (hasPassive(b, "arch_bulwark_10") ? 0.5 : 0);
   if (armorBonus > 0) d += Math.round(b.p.armor * armorBonus);
@@ -4230,6 +4302,11 @@ function playerDefenseLines(
     const berserkMult = 1 - skv(b, "berserk_p5", "pct") / 100;
     d = Math.round(d * berserkMult);
     lines.push({ label: "Бешеная стойка", value: d, note: `×${berserkMult.toFixed(2)}` });
+  }
+  if (skOn(b, "vitality_p5") && b.p.hp < b.p.maxHp * 0.5) {
+    const vitMult = 1 - skv(b, "vitality_p5", "pct") / 100;
+    d = Math.round(d * vitMult);
+    lines.push({ label: "Стойкость", value: d, note: `×${vitMult.toFixed(2)}` });
   }
   let guardMult = 1;
   if (b.p.guard) {
@@ -5330,13 +5407,22 @@ const BLOOD_TECH_COST: Record<string, { share: number; of: "max" | "current" }> 
 const BLOOD_DEFAULT_COST = 0.05;
 
 /** Цена приёма колдуна: доля и от чего считается. Отток пакта платит 5%, только если открыт узел «Отток пакта» «Кровавого пути». */
-export function pactTechCost(
+function pactBaseCost(
   ranks: Record<string, number> | undefined,
   techId: string,
 ): { share: number; of: "max" | "current" } {
   if (BLOOD_TECH_COST[techId]) return BLOOD_TECH_COST[techId];
   if (techId === "pact_drain" && (ranks?.blood_t2 ?? 0) > 0) return { share: BLOOD_DEFAULT_COST, of: "max" };
   return { share: PACT_HP_COST, of: "max" };
+}
+/** Цена приёма колдуна. Крепкий пакт (Живучесть P4) снижает долю на несколько п.п. макс. ОЗ. */
+export function pactTechCost(
+  ranks: Record<string, number> | undefined,
+  techId: string,
+): { share: number; of: "max" | "current" } {
+  const price = pactBaseCost(ranks, techId);
+  if ((ranks?.vitality_p4 ?? 0) <= 0) return price;
+  return { share: Math.max(0, price.share - skillNum(ranks, "vitality_p4", "pp") / 100), of: price.of };
 }
 
 /** Концентрация спец-приёма: 5, а с «Коротким пактом» (колдун, узел blood_p7) — 4. */
@@ -5468,6 +5554,16 @@ function runArchetypeSpecial(b: BattleState, arch: ArchetypeId) {
     /* Жертвенный пакт: здоровье становится ровно половиной макс. ОЗ (поднимает и снижает). */
     b.p.hp = Math.max(1, Math.round(b.p.maxHp * WARLOCK_HP_SHARE));
     push(b, `Жертвенный пакт: здоровье ${b.p.hp}/${b.p.maxHp}.`, "p");
+    /* P7 веток: Тёмный отпечаток — проклятие и обморожение врагу на 2 раунда; Живучесть — +5% макс. ОЗ. */
+    if (skOn(b, "brand_p7") && b.enemy.hp > 0) {
+      archCurseEnemy(b, 2);
+      warlockChillEnemy(b, 2);
+      push(b, `Жертвенный пакт: ${b.enemy.def.name} проклят и обморожен.`, "p");
+    }
+    if (skOn(b, "vitality_p7")) {
+      const heal = healPlayer(b, Math.max(1, Math.round(b.p.maxHp * 0.05)));
+      if (heal > 0) push(b, `Жертвенный пакт: +${heal} здоровья.`, "p");
+    }
   } else if (arch === "archmage") {
     const created = createScrolls(b, SPECIAL_SCROLLS);
     push(b, `Слово созидания создаёт свитки: ${created.join(", ")}.`, "p");
@@ -5859,6 +5955,7 @@ function actInternal(b0: BattleState, a: PlayerAction, takeTurn: boolean): Battl
         const lightDealt = physDealt > 0 && lightPart > 0 && b.enemy.hp > 0 ? lightStrike(b, lightPart, label + " [Свет]", true) : 0;
         const dealt = physDealt + lightDealt;
         applyVamp(b, dealt, 0, "weapon");
+        warlockAttackRiders(b, dealt);
         if (dealt > 0) oilOnHit(b, dealt);
         b.p.firstAttackDone = true;
         if (firstStrike && i === 0) firstStrikeStun(b);
@@ -5944,7 +6041,7 @@ function actInternal(b0: BattleState, a: PlayerAction, takeTurn: boolean): Battl
       if (eff === "dagger_volley" || eff === "precise_throw") {
         if (!battleItemAvailable(b, "throwing_knife")) return err("Нужен метательный кинжал в сумке или созданный в бою.");
       }
-      const trueDamage = eff === "pierce" || eff === "chill" || eff === "leech" || eff === "skill_leech";
+      const trueDamage = eff === "pierce" || eff === "chill" || eff === "leech" || eff === "skill_leech" || eff === "life_thread" || eff === "life_harvest";
       const hits = DUEL_TECH_HITS[eff ?? ""] ?? COMBO_TECH_HITS[eff ?? ""] ?? (eff === "double_attack" ? scaleIntegerByLevel(2, ws.level ?? 1) : eff === "double_cut" || eff === "berserk_vortex" || eff === "elemental_pair" ? 2 : NO_ATTACK_EFFECTS.has(eff ?? "") ? 0 : eff === "execution_dark" && b.enemy.hp < b.enemy.maxHp * 0.5 ? 2 : 1);
       /* Кровавый путь: Клятва крови даёт атаке +25% на 3 хода (включая этот приём); Призыв пакта — +2 концентрации (−1 за приём компенсирует adjustConcentration). */
       if (eff === "blood_oath") {
@@ -5957,18 +6054,11 @@ function actInternal(b0: BattleState, a: PlayerAction, takeTurn: boolean): Battl
       /* Колдун: каждый приём платит 3% макс. ОЗ (не меньше 1). Плата не убивает: ОЗ не ниже 1. */
       const hpBeforePact = b.p.hp;
       if (b.p.archetype === "warlock") {
-        /* Пакт без платы (Пакт без платы, дерево): приём после Живучести не тратит ОЗ. */
-        if (skc(b, "pactFree") > 0) {
-          sks(b, "pactFree", 0);
-          push(b, "Пакт без платы: приём не тратит ОЗ.", "p");
-        } else {
-          const price = pactTechCost(b.p.skillRanks, ws.id);
-          const cost = Math.max(1, Math.round((price.of === "current" ? b.p.hp : b.p.maxHp) * price.share));
-          b.p.hp = Math.max(1, b.p.hp - cost);
-          if (b.p.hp < hpBeforePact) push(b, `Плата пакта: −${hpBeforePact - b.p.hp} ОЗ.`, "p");
-          bloodSkinBarrier(b, hpBeforePact - b.p.hp);
-          if (skOn(b, "vitality_fx")) sks(b, "pactFree", 1);
-        }
+        const price = pactTechCost(b.p.skillRanks, ws.id);
+        const cost = Math.max(1, Math.round((price.of === "current" ? b.p.hp : b.p.maxHp) * price.share));
+        b.p.hp = Math.max(1, b.p.hp - cost);
+        if (b.p.hp < hpBeforePact) push(b, `Плата пакта: −${hpBeforePact - b.p.hp} ОЗ.`, "p");
+        bloodSkinBarrier(b, hpBeforePact - b.p.hp);
       }
       /* Цена знания (Запретный P1): приём магией платит долю макс. ОЗ (Тонкая плата N1 снижает). */
       if (skOn(b, "forbidden_p1") && techniqueHitKind({ magic: ws.magic, effect: eff }) === "magic") {
@@ -6228,16 +6318,13 @@ function actInternal(b0: BattleState, a: PlayerAction, takeTurn: boolean): Battl
         }
       } else if (eff === "curse_brand") {
         /* Печать: проклятие и холод на срок приёма (Глубокая печать — дольше); Обморожение может заставить врага пропустить ход. */
-        const brandRounds = skOn(b, "brand_up") ? skv(b, "brand_up", "rounds") : techValue(ws, 3);
+        const brandRounds = techValue(ws, 3);
         applyEnemyStatus(b, "curse", brandRounds, skillDotTick("curse", b.p.level, b.enemy.maxHp));
         applyEnemyStatus(b, "chill", brandRounds, skillDotTick("chill", b.p.level, b.enemy.maxHp));
         b.enemy.statuses.cursePower = 30;
         b.enemy.statuses.fear = Math.max(b.enemy.statuses.fear, statusRounds(b, techValue(ws, 1)));
         push(b, `${b.enemy.def.name} скован печатью проклятия: урон −30% и периодический магический урон.`, "p");
-        if (skOn(b, "brand_fx") && b.enemy.hp > 0 && Math.random() < skv(b, "brand_fx", "chance") / 100) {
-          b.enemy.statuses.stunAp = Math.min(4, b.enemy.statuses.stunAp + 1);
-          push(b, `Обморожение: ${b.enemy.def.name} пропустит ход.`, "p");
-        }
+        if (b.enemy.hp > 0) brandFreezeRoll(b);
       } else if (eff === "full_guard") {
         const rounds = techValue(ws, 2);
         b.p.statuses.fullGuard = Math.max(b.p.statuses.fullGuard, rounds);
@@ -6312,12 +6399,31 @@ function actInternal(b0: BattleState, a: PlayerAction, takeTurn: boolean): Battl
           archChillEnemy(b, 2);
           applyEnemyStatus(b, "bleed", 2, skillDotTick("bleed", b.p.level, b.enemy.maxHp));
         }
+      } else if (eff === "frost_key") {
+        /* Ледяной ключ (Тёмный отпечаток T2): обморожение на 2 раунда; если на враге есть проклятие, оно продлевается на 2. */
+        if (b.enemy.hp > 0) {
+          const cursedLeft = b.enemy.statuses.curse ?? 0;
+          warlockChillEnemy(b, 2);
+          if (cursedLeft > 0) archCurseEnemy(b, cursedLeft + 2);
+          brandFreezeRoll(b);
+        }
+      } else if (eff === "cursed_gaze") {
+        /* Проклятый взгляд (T3): проклятие на 3 раунда; ×1,3 по замороженному врагу — в techniqueExtraMultNow. */
+        if (b.enemy.hp > 0) archCurseEnemy(b, warlockCurseRounds(b, 3, true));
+      } else if (eff === "abyss_seal") {
+        /* Печать бездны (T4): проклятие и обморожение на 3 раунда; ×1,5 по проклятому врагу — в techniqueExtraMultNow. */
+        if (b.enemy.hp > 0) {
+          archCurseEnemy(b, warlockCurseRounds(b, 3, true));
+          warlockChillEnemy(b, 3);
+          brandFreezeRoll(b);
+        }
       }
 
       /* Приёмы магией: проки после удара (Пламя, Мороз, Чужая порча, Отметина, Холод врага, Запретный обет). */
       if (b.enemy.hp > 0 || skOn(b, "forbidden_p5")) archmageMagicRiders(b, ws);
+      warlockTechRiders(b, ws, dealtTotal);
 
-      let leech = bloodDrain ? 0 : eff === "leech" ? techValue(ws, 0.4, 100) : eff === "skill_leech" ? techValue(ws, leechShareNow(b, ws), 100) : 0;
+      let leech = bloodDrain ? 0 : eff === "leech" ? techValue(ws, 0.4, 100) : WARLOCK_LEECH_EFFECTS.has(eff ?? "") ? techValue(ws, leechShareNow(b, ws), 100) : 0;
       if (eff !== "double_attack") applyVamp(b, dealtTotal, leech, "skill", trueDamage ? "magic" : "phys");
       else if (leech > 0) applyVamp(b, dealtTotal, leech, "skill", "phys");
       /* Кровавый путь: Возврат пакта (P4) лечит долю урона Оттока; Кровотечение (P2) — стаки после любого приёма. */
@@ -6350,7 +6456,7 @@ function actInternal(b0: BattleState, a: PlayerAction, takeTurn: boolean): Battl
         let cd = skillCdAfterUse(b, ws.cooldown);
         /* Тень за спиной с оставшимися зарядами перезарядки не получает. */
         if (eff === "shadow_behind" && (b.p.statuses.shadowCharges ?? 0) > 0) cd = 0;
-        if (eff === "skill_leech" && ws.id === "soul_reprise") cd = Math.max(1, cd - techValue(ws, skOn(b, "vitality_up") ? skv(b, "vitality_up", "cd") : 2));
+        if (eff === "skill_leech" && ws.id === "soul_reprise") cd = Math.max(1, cd - techValue(ws, 2) - (skOn(b, "vitality_n1") ? skv(b, "vitality_n1", "cut") : 0));
         setTechCd(b, ws.id, cd);
       }
       sks(b, "turnAttacked", 1);
