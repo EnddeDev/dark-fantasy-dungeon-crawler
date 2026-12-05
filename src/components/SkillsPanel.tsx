@@ -15,7 +15,7 @@ import {
 import { ARCHETYPES, type ArchetypeId } from "../game/archetypes";
 import { specialConcentrationCost } from "../game/battle";
 import type { Player } from "../game/types";
-import { Btn, Panel } from "./ui";
+import { Btn, Modal, Panel } from "./ui";
 
 const KIND_LABEL: Record<SkillNodeDef["kind"], string> = {
   passive: "Пассив",
@@ -33,7 +33,7 @@ const LINE = "bg-flamedim/70";
 /**
  * Экран «Навыки»: дерево архетипа. Сверху — архетип, от него расходятся три ветки-колонки.
  * В каждой ветке: пассив → приём → два узла-потомка (усиление и эффект), соединённые линиями.
- * Нажатие на плитку открывает описание узла внизу; «−» и «+1» меняют ранг.
+ * Нажатие на плитку открывает окно узла: описание, прокачка и понижение ранга.
  */
 export function SkillsPanel({
   player,
@@ -99,7 +99,6 @@ export function SkillsPanel({
               player={player}
               selected={selected}
               onSelect={setSelected}
-              onRank={onRank}
             />
           ))}
         </div>
@@ -111,12 +110,13 @@ export function SkillsPanel({
             archetype={player.archetype}
             cost={specialConcentrationCost(player.archetype, player.skillRanks)}
           />
-        ) : selectedNode ? (
-          <NodeDetails node={selectedNode} player={player} />
         ) : (
-          <p className="text-sm italic text-mute">Нажмите на узел или на архетип, чтобы прочитать описание.</p>
+          <p className="text-sm italic text-mute">Нажмите на узел, чтобы открыть его описание и прокачку, или на архетип — чтобы прочитать спец-приём.</p>
         )}
       </div>
+      {selectedNode && (
+        <SkillNodeModal node={selectedNode} player={player} onRank={onRank} onClose={() => setSelected(null)} />
+      )}
     </Panel>
   );
 }
@@ -126,15 +126,13 @@ function BranchCard({
   player,
   selected,
   onSelect,
-  onRank,
 }: {
   branch: SkillBranchDef;
   player: Player;
   selected: string | null;
   onSelect: (id: string) => void;
-  onRank: (nodeId: string, rank: number) => void;
 }) {
-  const tileProps = { player, selected, onSelect, onRank };
+  const tileProps = { player, selected, onSelect };
   return (
     <section className="border border-line/60 bg-black/20 px-3 py-4">
       <div className="text-center">
@@ -155,7 +153,7 @@ function BranchCard({
   );
 }
 
-type TileProps = { player: Player; selected: string | null; onSelect: (id: string) => void; onRank: (nodeId: string, rank: number) => void };
+type TileProps = { player: Player; selected: string | null; onSelect: (id: string) => void };
 
 /** Ветка из четырёх узлов: пассив → приём → два узла-потомка. */
 function StandardBranch({ branch, tileProps }: { branch: SkillBranchDef; tileProps: TileProps }) {
@@ -258,19 +256,14 @@ function NodeTile({
   player,
   selected,
   onSelect,
-  onRank,
 }: {
   node: SkillNodeDef;
   player: Player;
   selected: string | null;
   onSelect: (id: string) => void;
-  onRank: (nodeId: string, rank: number) => void;
 }) {
   const rank = skillRankOf(player, node.id);
   const parentOpen = skillParentIds(node).every((p) => skillRankOf(player, p) >= 1);
-  const free = skillPointsAvailable(player);
-  const canUp = parentOpen && rank < node.maxRank && free >= 1;
-  const canDown = rank > 0;
   const isSelected = selected === node.id;
   const border = rank > 0 ? "border-flamehi" : parentOpen ? "border-flamedim/70" : "border-mute/40";
   return (
@@ -295,41 +288,84 @@ function NodeTile({
       <div className="mt-1 min-h-[2.2rem] max-w-[9.5rem] text-center text-[0.8rem] leading-tight text-parch/85">
         {node.name}
       </div>
-      <div className="flex gap-1">
-        <Btn tone="ghost" disabled={!canDown} onClick={() => onRank(node.id, rank - 1)} title="Снизить ранг">
-          −
-        </Btn>
-        <Btn tone={canUp ? "flame" : "ghost"} disabled={!canUp} onClick={() => onRank(node.id, rank + 1)} title="Повысить ранг">
-          +1
-        </Btn>
-      </div>
     </div>
   );
 }
 
-function NodeDetails({ node, player }: { node: SkillNodeDef; player: Player }) {
+/** Состояние прокачки узла: можно ли поднять или понизить ранг и почему поднять нельзя. */
+export function skillNodeRankState(node: SkillNodeDef, player: Player) {
   const rank = skillRankOf(player, node.id);
   const missing = skillParentIds(node)
     .filter((p) => skillRankOf(player, p) < 1)
     .map((p) => skillNodeById(p))
     .filter((n): n is SkillNodeDef => n !== null);
   const parentOpen = missing.length === 0;
+  const free = skillPointsAvailable(player);
+  const canUp = parentOpen && rank < node.maxRank && free >= 1;
+  const canDown = rank > 0;
+  let reason: string | null = null;
+  if (!parentOpen) reason = `Сначала откройте: ${missing.map((n) => `«${n.name}»`).join(", ")}.`;
+  else if (rank >= node.maxRank) reason = "Узел на максимальном ранге.";
+  else if (free < 1) reason = "Нет свободных очков навыков.";
+  return { rank, free, canUp, canDown, reason };
+}
+
+/** Что делает навык сейчас и что даст следующий ранг; без окна, чтобы читалось в тестах. */
+export function SkillNodeBody({ node, player }: { node: SkillNodeDef; player: Player }) {
+  const { rank, free, reason } = skillNodeRankState(node, player);
+  const next = rank < node.maxRank ? rank + 1 : null;
   return (
     <div>
-      <div className="flex flex-wrap items-baseline gap-x-3">
-        <span className="font-display text-[1.02rem] uppercase tracking-[0.1em] text-flamehi">{node.name}</span>
-        <span className="font-mono text-[0.8rem] text-mute">{KIND_LABEL[node.kind]}</span>
-        <span className="font-mono text-[0.9rem] tab text-flamehi">
-          ранг {rank}/{node.maxRank}
-        </span>
-      </div>
-      <p className="mt-1 text-[0.95rem] leading-snug text-parch/85">{skillNodeText(node, Math.max(1, rank))}</p>
-      {!parentOpen && (
-        <p className="mt-1 font-mono text-[0.82rem] text-rubric">
-          Сначала откройте: {missing.map((n) => `«${n.name}»`).join(", ")}.
-        </p>
+      {rank > 0 && (
+        <section className="mb-3">
+          <h4 className="sc mb-1 text-flamedim">Сейчас, ранг {rank}</h4>
+          <p className="text-[1rem] leading-snug text-parch/90">{skillNodeText(node, rank)}</p>
+        </section>
       )}
+      {next !== null && (
+        <section className="mb-3">
+          <h4 className="sc mb-1 text-flamedim">{rank > 0 ? `На ранге ${next}` : "Что даёт"}</h4>
+          <p className="text-[1rem] leading-snug text-parch/90">{skillNodeText(node, next)}</p>
+        </section>
+      )}
+      <p className="font-mono text-[0.85rem] text-mute">Свободно очков навыков: <span className="tab text-flamehi">{free}</span></p>
+      {reason && <p className="mt-2 font-mono text-[0.9rem] text-rubric">{reason}</p>}
     </div>
+  );
+}
+
+/** Окно навыка: по нажатию на плитку. Прокачка и понижение — кнопками окна. */
+export function SkillNodeModal({
+  node,
+  player,
+  onRank,
+  onClose,
+}: {
+  node: SkillNodeDef;
+  player: Player;
+  onRank: (nodeId: string, rank: number) => void;
+  onClose: () => void;
+}) {
+  const { rank, canUp, canDown } = skillNodeRankState(node, player);
+  return (
+    <Modal
+      title={node.name}
+      sub={`${KIND_LABEL[node.kind]} · ранг ${rank}/${node.maxRank}`}
+      onClose={onClose}
+      actions={
+        <>
+          <Btn tone="ghost" disabled={!canDown} onClick={() => onRank(node.id, rank - 1)}>
+            Понизить
+          </Btn>
+          <Btn tone={canUp ? "flame" : "ghost"} disabled={!canUp} onClick={() => onRank(node.id, rank + 1)}>
+            Прокачать
+          </Btn>
+          <Btn onClick={onClose}>Закрыть</Btn>
+        </>
+      }
+    >
+      <SkillNodeBody node={node} player={player} />
+    </Modal>
   );
 }
 
