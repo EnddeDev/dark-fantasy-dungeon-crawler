@@ -18,6 +18,7 @@ import {
   advanceGauntlet,
   confirmReady,
   finishDuel,
+  forfeitGauntlet,
   gauntletTimeLeft,
   heroEditable,
   newGauntlet,
@@ -166,6 +167,24 @@ function loadLive(db: Db, row: Row): Live {
  * Ленивое продвижение режима по времени сервера: прокачка → запасная минута → дуэль, окончание дуэли
  * (приз, восстановление здоровья к следующей прокачке) и конец режима. Как в дуэлях, проверка идёт на каждом запросе.
  */
+/** Создаёт дуэль на снимках героев. Возвращает false, если кого-то нет (тогда попробуем на следующем тике). */
+function openDuel(live: Live, now: number): boolean {
+  const a = live.heroes.a;
+  const b = live.heroes.b;
+  if (!a || !b) return false;
+  live.duel = createDuel(
+    randomUUID(),
+    { userId: live.challenger, player: a.player },
+    { userId: live.opponent, player: b.player },
+    now,
+  );
+  /* В дуэли герой не бегает по карте: поход закрывается, здоровье дуэли — полное. */
+  live.heroes.a = { ...a, run: null };
+  live.heroes.b = { ...b, run: null };
+  live.reveals = { a: heroRevealOf(a.player), b: heroRevealOf(b.player) };
+  return true;
+}
+
 function tick(db: Db, row: Row): Live {
   const live = loadLive(db, row);
   const before = JSON.stringify([live.state, live.duel, live.reveals, live.heroes]);
@@ -177,6 +196,11 @@ function tick(db: Db, row: Row): Live {
       if (state.stage === "duel" && duel && !duel.winner) {
         const timed = duelTimeout(duel, now);
         if (timed.seq !== duel.seq) live.duel = timed;
+      }
+      /* Этап дуэли без самой дуэли (например, после «Готов» обоих): создаём её здесь. */
+      if (state.stage === "duel" && !live.duel) {
+        if (!openDuel(live, now)) break;
+        continue;
       }
       if (state.stage === "duel" && live.duel?.winner) {
         const winner = live.duel.winner;
@@ -199,19 +223,7 @@ function tick(db: Db, row: Row): Live {
       const adv = advanceGauntlet(state, now, TIMING);
       live.state = adv.state;
       if (adv.duelDue) {
-        const a = live.heroes.a;
-        const b = live.heroes.b;
-        if (!a || !b) break;
-        live.duel = createDuel(
-          randomUUID(),
-          { userId: live.challenger, player: a.player },
-          { userId: live.opponent, player: b.player },
-          now,
-        );
-        /* В дуэли герой не бегает по карте: поход закрывается, здоровье дуэли — полное. */
-        live.heroes.a = { ...a, run: null };
-        live.heroes.b = { ...b, run: null };
-        live.reveals = { a: heroRevealOf(a.player), b: heroRevealOf(b.player) };
+        if (!openDuel(live, now)) break;
         continue;
       }
       break;
@@ -392,15 +404,47 @@ function readyUp(db: Db, row: Row, userId: string) {
   const live = tick(db, row);
   if (live.state.status !== "active") throw new HttpError(409, "Режим уже не идёт");
   const side = sideOf(live.challenger, userId);
-  let next: GauntletState;
   try {
-    next = confirmReady(live.state, side, Date.now(), TIMING).state;
+    /* Проверка правил; сам переход в дуэль делает tick, он же проверяет оба «Готов». */
+    confirmReady(live.state, side, Date.now(), TIMING);
   } catch (error) {
     throw new HttpError(409, error instanceof Error ? error.message : "Нельзя подтвердить готовность");
   }
+  const next: GauntletState = { ...live.state, ready: { ...live.state.ready, [side]: true } };
   db.run("UPDATE gauntlets SET state = ?, updated_at = ? WHERE id = ?", JSON.stringify(next), Date.now(), String(row.id));
   /* Когда оба готовы, tick запускает дуэль в этом же запросе. */
   return viewOf(db, tick(db, loadRow(db, String(row.id))), userId);
+}
+
+/**
+ * Сдача режима: игрок проигрывает весь режим на любом этапе. Если дуэль ещё шла, её тоже отдаём сопернику.
+ * Соперник получает победу в режиме, призы уже пройденных дуэлей остаются за теми, кто их взял.
+ */
+function forfeitMode(db: Db, row: Row, userId: string) {
+  const live = tick(db, loadRow(db, String(row.id)));
+  if (live.state.status !== "active") throw new HttpError(409, "Режим уже не идёт");
+  const side = sideOf(live.challenger, userId);
+  const next = forfeitGauntlet(live.state, side);
+  const winner: GauntletSide = side === "a" ? "b" : "a";
+  if (live.duel && !live.duel.winner) {
+    live.duel = { ...live.duel, winner, deadline: 0, seq: live.duel.seq + 1 };
+  }
+  const ts = Date.now();
+  db.run(
+    "UPDATE gauntlets SET status = ?, state = ?, duel = ?, updated_at = ? WHERE id = ?",
+    next.status,
+    JSON.stringify(next),
+    live.duel ? JSON.stringify(live.duel) : null,
+    ts,
+    live.id,
+  );
+  const winnerId = winner === "a" ? live.challenger : live.opponent;
+  const loserId = side === "a" ? live.challenger : live.opponent;
+  const loserName = live.heroes[side]?.player.name ?? "Игрок";
+  notify(db, winnerId, "gauntlet", live.id, `${loserName} сдался: режим «Пять минут» за вами`);
+  notify(db, loserId, "gauntlet", live.id, "Вы сдались: режим «Пять минут» окончен поражением");
+  publish([live.challenger, live.opponent], "gauntlet");
+  return viewOf(db, tick(db, loadRow(db, live.id)), userId);
 }
 
 function duelMove(ctx: Ctx, db: Db, row: Row, userId: string) {
@@ -445,6 +489,7 @@ export function handleGauntlets(ctx: Ctx, db: Db, method: string, id: string | n
   }
   if (method === "POST" && action === "ready") return readyUp(db, row, user.id);
   if (method === "POST" && action === "action") return duelMove(ctx, db, row, user.id);
+  if (method === "POST" && action === "forfeit") return forfeitMode(db, row, user.id);
   if (method === "PUT" && action === "hero") return saveHero(ctx, db, row, user.id);
 
   throw new HttpError(405, "Метод не поддерживается");

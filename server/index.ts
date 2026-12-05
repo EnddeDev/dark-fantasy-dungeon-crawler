@@ -62,7 +62,7 @@ const routes: { method: string; re: RegExp; keys: string[]; raw?: boolean; run: 
   { method: "GET", re: /^\/api\/gauntlets$/, keys: [], run: (ctx, d) => handleGauntlets(ctx, d, "GET", null, null) },
   { method: "POST", re: /^\/api\/gauntlets$/, keys: [], run: (ctx, d) => handleGauntlets(ctx, d, "POST", null, null) },
   { method: "GET", re: /^\/api\/gauntlets\/([\w-]+)$/, keys: ["id"], run: (ctx, d, p) => handleGauntlets(ctx, d, "GET", p.id, null) },
-  { method: "POST", re: /^\/api\/gauntlets\/([\w-]+)\/(accept|decline|cancel|ready|action)$/, keys: ["id", "action"], run: (ctx, d, p) => handleGauntlets(ctx, d, "POST", p.id, p.action) },
+  { method: "POST", re: /^\/api\/gauntlets\/([\w-]+)\/(accept|decline|cancel|ready|action|forfeit)$/, keys: ["id", "action"], run: (ctx, d, p) => handleGauntlets(ctx, d, "POST", p.id, p.action) },
   { method: "PUT", re: /^\/api\/gauntlets\/([\w-]+)\/hero$/, keys: ["id"], run: (ctx, d, p) => handleGauntlets(ctx, d, "PUT", p.id, "hero") },
   { method: "GET", re: /^\/api\/chat\/global$/, keys: [], run: (ctx, d) => handleChat(ctx, d, "GET", "global", null) },
   { method: "POST", re: /^\/api\/chat\/global$/, keys: [], run: (ctx, d) => handleChat(ctx, d, "POST", "global", null) },

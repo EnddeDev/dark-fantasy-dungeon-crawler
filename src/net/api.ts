@@ -166,6 +166,11 @@ export class ApiClient {
     return this.request("POST", `/gauntlets/${id}/ready`);
   }
 
+  /** Сдача всего режима: соперник побеждает сразу, на любом этапе. */
+  gauntletForfeit(id: string): Promise<GauntletView> {
+    return this.request("POST", `/gauntlets/${id}/forfeit`);
+  }
+
   gauntletAction(id: string, action: DuelAction): Promise<GauntletView> {
     return this.request("POST", `/gauntlets/${id}/action`, { action });
   }

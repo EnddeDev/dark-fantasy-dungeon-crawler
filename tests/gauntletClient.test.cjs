@@ -144,3 +144,14 @@ test("плашка: прокачка показывает таймер и соп
   assert.match(finished, /вернуться в основную игру/, "после окончания выход в основную игру");
   assert.match(finished, /победил вы/);
 });
+
+test("плашка: «сдаться» есть, пока режим идёт, и пропадает после конца", () => {
+  const props = { at: Date.now(), onReady: () => {}, onForfeit: () => {}, onCommunity: () => {}, onLeave: () => {} };
+  const running = renderToStaticMarkup(React.createElement(GauntletBanner, { ...props, view: view() }));
+  assert.match(running, /сдаться/);
+  const over = renderToStaticMarkup(
+    React.createElement(GauntletBanner, { ...props, view: view({ status: "finished", stage: "done", winner: "b" }) }),
+  );
+  assert.equal(over.includes(">сдаться<"), false, "после конца режима сдаваться нечем");
+});
+

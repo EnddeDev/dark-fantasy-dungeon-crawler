@@ -107,3 +107,28 @@ test("рынок и обмен закрыты только для активно
   const done = G.finishDuel({ ...active(), stage: "duel", duelIndex: 2 }, "a", T0);
   assert.equal(G.gauntletBlocksTrade(done), false, "после окончания режима рынок снова открыт");
 });
+
+test("сдача режима на любом этапе: соперник побеждает сразу, призы остаются", () => {
+  const prep = active();
+  const forfeitPrep = G.forfeitGauntlet(prep, "a");
+  assert.equal(forfeitPrep.status, "finished");
+  assert.equal(forfeitPrep.stage, "done");
+  assert.equal(forfeitPrep.winner, "b", "сдавшийся проигрывает, побеждает соперник");
+  assert.equal(G.gauntletBlocksTrade(forfeitPrep), false, "после сдачи рынок снова открыт");
+
+  const reserve = G.advanceGauntlet(active(), T0 + 5 * MIN).state;
+  assert.equal(G.forfeitGauntlet(reserve, "b").winner, "a", "сдаёт второй — побеждает первый");
+
+  const duelState = { ...G.advanceGauntlet(G.advanceGauntlet(active(), T0 + 5 * MIN).state, T0 + 6 * MIN).state, duelIndex: 1, prizes: { a: 500, b: 0 }, wins: { a: 1, b: 0 } };
+  const quit = G.forfeitGauntlet(duelState, "b");
+  assert.equal(quit.winner, "a");
+  assert.deepEqual(quit.prizes, { a: 500, b: 0 }, "призы за пройденные дуэли не теряются");
+  assert.deepEqual(quit.wins, { a: 1, b: 0 });
+});
+
+test("сдать можно только идущий режим", () => {
+  assert.throws(() => G.forfeitGauntlet(G.newGauntlet("x"), "a"), /не идёт/);
+  const done = G.forfeitGauntlet(active(), "a");
+  assert.throws(() => G.forfeitGauntlet(done, "b"), /не идёт/, "повторная сдача невозможна");
+});
+

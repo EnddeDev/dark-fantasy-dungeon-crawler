@@ -10,6 +10,7 @@ export function GauntletBanner({
   view,
   at,
   onReady,
+  onForfeit,
   onCommunity,
   onLeave,
 }: {
@@ -17,6 +18,8 @@ export function GauntletBanner({
   /** Когда получен вид: таймер идёт от этого момента. */
   at: number;
   onReady: () => void;
+  /** Сдача всего режима (подтверждение — на стороне вызывающего). */
+  onForfeit: () => void;
   onCommunity: () => void;
   onLeave: () => void;
 }) {
@@ -61,6 +64,11 @@ export function GauntletBanner({
       <button onClick={onCommunity} className="border border-line px-2.5 py-1 text-mute hover:border-flamedim hover:text-parch">
         сообщество
       </button>
+      {!finished && (
+        <button onClick={onForfeit} className="border border-rubric/60 px-2.5 py-1 text-rubric hover:bg-rubric/15">
+          сдаться
+        </button>
+      )}
       {finished && (
         <button onClick={onLeave} className="border border-flame bg-flame/15 px-2.5 py-1 text-flamehi hover:bg-flame/25">
           вернуться в основную игру

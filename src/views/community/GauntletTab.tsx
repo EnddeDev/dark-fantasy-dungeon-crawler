@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { OnlineSession } from "../../net/online";
 import { duelDetailOf, clock, revealRows, stageLabel } from "../../net/gauntlet";
 import type { GauntletView } from "../../net/protocol";
@@ -34,6 +34,8 @@ export function GauntletTab({
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [arenaId, setArenaId] = useState<string | null>(null);
+  /* Дуэли, на арену которых уже выводили игрока: повторно открываем только новую дуэль, не ту, что свернули. */
+  const shownDuels = useRef(new Set<string>());
 
   const load = async () => {
     try {
@@ -59,6 +61,17 @@ export function GauntletTab({
       setBusy(false);
     }
   };
+
+  /* Новая дуэль режима открывает арену сама: игрок не должен искать её в списке. */
+  useEffect(() => {
+    for (const { view } of items) {
+      if (view.stage !== "duel" || !view.duel) continue;
+      const key = `${view.id}:${view.duelIndex}`;
+      if (shownDuels.current.has(key)) continue;
+      shownDuels.current.add(key);
+      setArenaId(view.id);
+    }
+  }, [items]);
 
   const incoming = items.filter((e) => e.view.status === "pending" && e.view.yourSide === "b");
   const outgoing = items.filter((e) => e.view.status === "pending" && e.view.yourSide === "a");
@@ -204,6 +217,16 @@ function ActiveCard({
     }
   };
 
+  const forfeit = async () => {
+    if (!window.confirm("Сдаться в режиме? Режим сразу засчитается сопернику как поражение.")) return;
+    try {
+      await online.api.gauntletForfeit(view.id);
+      await onChanged();
+    } catch (err) {
+      onError(err instanceof Error ? err.message : "Не удалось сдаться");
+    }
+  };
+
   const source: DuelSource = {
     scope: "gauntlet",
     load: async () => {
@@ -256,6 +279,12 @@ function ActiveCard({
             готов
           </button>
         )}
+        <button
+          onClick={() => void forfeit()}
+          className="border border-rubric/60 px-3 py-1.5 font-mono text-[0.84rem] text-rubric hover:bg-rubric/15"
+        >
+          сдаться в режиме
+        </button>
         {view.stage === "duel" && (
           <button
             onClick={() => onArena(!arenaOpen)}
