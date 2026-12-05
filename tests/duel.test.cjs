@@ -102,3 +102,18 @@ test("timeout passes the turn, and a killing blow ends the duel", () => {
     assert.equal(duel.duelAction(killed, "b", { type: "attack" }, Date.now()).seq, killed.seq, "после победы ходов нет");
   }
 });
+
+test("очерёдность дуэли: текущий ход с остатком действий, затем чередование сторон с полным запасом", () => {
+  const st = duel.createDuel("d-queue", { userId: "u1", player: player({ stats: { str: 5, agi: 2, int: 5 } }) }, { userId: "u2", player: player({ stats: { str: 5, agi: 3, int: 5 } }) }, 0);
+  const q0 = duel.duelTurnQueue(st, 4);
+  assert.deepEqual(q0.map((s) => s.side), ["a", "b", "a", "b"]);
+  assert.equal(q0[0].ap, st.apLeft, "первый ход — остаток действий текущей стороны");
+  assert.equal(q0[1].ap, st.b.ap, "следом — полный запас соперника");
+  assert.equal(q0[2].ap, st.a.ap);
+
+  const after = duel.duelAction(st, "a", { type: "pass" }, 0);
+  const q1 = duel.duelTurnQueue(after, 3);
+  assert.equal(q1[0].side, "b", "после хода «a» очередь у «b»");
+  assert.equal(q1[0].ap, after.b.ap);
+  assert.deepEqual(duel.duelTurnQueue({ ...st, winner: "a" }, 3), [], "после победы очереди нет");
+});

@@ -359,6 +359,21 @@ export function createDuel(
 }
 
 const other = (side: DuelSide): DuelSide => (side === "a" ? "b" : "a");
+
+/**
+ * Очерёдность ходов для полосы: текущий ход с остатком действий, затем стороны чередуются
+ * с полным запасом действий каждой (как в основном бою). Пусто, когда дуэль окончена.
+ */
+export function duelTurnQueue(state: DuelState, n = 6): { side: DuelSide; ap: number }[] {
+  if (state.winner) return [];
+  const out: { side: DuelSide; ap: number }[] = [];
+  let side = state.turn;
+  for (let i = 0; i < n; i++) {
+    out.push({ side, ap: i === 0 ? Math.max(0, state.apLeft) : state[side].ap });
+    side = other(side);
+  }
+  return out;
+}
 const rollDie = (min: number, max: number) => min + Math.floor(Math.random() * Math.max(1, max - min + 1));
 const clampConcentration = (v: number) => Math.max(0, Math.min(MAX_CONCENTRATION, v));
 

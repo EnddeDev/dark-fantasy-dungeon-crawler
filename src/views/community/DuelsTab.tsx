@@ -18,6 +18,7 @@ import {
   duelHitChance,
   duelTechniqueBreakdown,
   duelTechniqueCost,
+  duelTurnQueue,
   type DuelAction,
   type DuelFighter,
   type DuelHit,
@@ -486,10 +487,35 @@ export function DuelRoom({
             </button>
           </div>
         </div>
+        {/* ОЧЕРЁДНОСТЬ — как полоса инициативы в бою: чей ход и сколько действий в каждом. */}
         <div className="flex flex-wrap items-stretch gap-2">
-          <span className="flex flex-col justify-center border-2 border-flamedim/70 bg-flame/10 px-3 py-1.5 text-flame">
-            <span className="font-mono text-3xl leading-none tab sm:text-4xl">{Math.max(0, state.apLeft)}</span>
-            <span className="mt-1 font-display text-[0.72rem] uppercase tracking-[0.18em]">ходов</span>
+          {duelTurnQueue(state, 6).map((slot, i) => {
+            const mine = slot.side === me;
+            const cur = i === 0;
+            return (
+              <span
+                key={i}
+                title={`${mine ? "твой ход" : "ход соперника"}: ${slot.ap} ${slot.ap === 1 ? "действие" : "действий"}`}
+                className={`flex shrink-0 flex-col items-center justify-center border-2 px-3 py-1.5 transition-all duration-200 ${
+                  mine
+                    ? cur
+                      ? "border-flame bg-flame text-ink shadow-[0_0_26px_-4px_#e0a33c]"
+                      : "border-flamedim/70 bg-flame/10 text-flame"
+                    : cur
+                      ? "border-rubric bg-rubric text-parch"
+                      : "border-rubric/45 bg-rubric/10 text-rubric/90"
+                } ${cur ? "scale-[1.06]" : "opacity-80"}`}
+              >
+                <span className="font-mono text-3xl leading-none tab sm:text-4xl">{slot.ap}</span>
+                <span className="mt-1 font-display text-[0.72rem] uppercase tracking-[0.18em]">{mine ? "ты" : "соперник"}</span>
+              </span>
+            );
+          })}
+          <span className="flex flex-col justify-center self-center px-1 font-mono text-[0.78rem] leading-tight text-mute">
+            <span>
+              ходов за ход: <b className="text-flame">{my.ap}</b>
+            </span>
+            <span className="text-mute/80">число действий = Ловкость</span>
           </span>
           <span className="ml-auto flex flex-col justify-center border border-line bg-black/40 px-3 py-1.5 text-right font-mono text-[0.84rem] leading-tight text-mute">
             <span>
