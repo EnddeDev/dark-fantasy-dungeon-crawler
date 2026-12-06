@@ -1098,6 +1098,10 @@ export function mayHaveSeals(isBoss: boolean, threat: Threat): boolean {
 /** Нижняя граница здоровья обычного монстра. Боссы не затрагиваются. */
 export const NORMAL_MIN_HP = 35;
 
+/** Обычные монстры первых этажей слабее: удар ×0.75 на этажах 1–3. С 4-го этажа — как прежде. Боссы не затрагиваются. */
+export const EARLY_FLOOR_LAST = 3;
+export const EARLY_FLOOR_ATK_MULT = 0.75;
+
 export function spawnEnemy(
   floor: number,
   isBoss = false,
@@ -1132,7 +1136,8 @@ export function spawnEnemy(
   // Шаг усиления падает на 0.05 за уровень, но не ниже ×1.05 (кроме ходов).
   const levelMult = enemyLevelMult(level);
   const scale = isBoss ? BOSS_META : meta;
-  const atkMult = levelMult * scale.atkMult * (def.id === "bone" ? 1 + 0.02 + 0.01 * level : 1);
+  const earlyMult = !isBoss && floor <= EARLY_FLOOR_LAST ? EARLY_FLOOR_ATK_MULT : 1;
+  const atkMult = levelMult * scale.atkMult * (def.id === "bone" ? 1 + 0.02 + 0.01 * level : 1) * earlyMult;
   const armorMult = scale.armorMult;
 
   /* Приёмы рода (запугивание, мрак, холодное касание, сила ада) есть у каждой твари. */

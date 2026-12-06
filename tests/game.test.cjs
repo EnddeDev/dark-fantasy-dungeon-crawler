@@ -700,16 +700,19 @@ test("monster level and threat boundaries are exact, including level 0 on floor 
   assert.equal(content.monsterLevelForRoll(4, 0.9), 5);
 
   assert.equal(content.threatForRoll(0), "normal");
-  assert.equal(content.threatForRoll(0.799), "normal");
-  assert.equal(content.threatForRoll(0.8), "horror");
-  assert.equal(content.threatForRoll(0.949), "horror");
-  assert.equal(content.threatForRoll(0.95), "catastrophe");
+  assert.equal(content.threatForRoll(0.799, 3), "normal");
+  assert.equal(content.threatForRoll(0.8, 3), "horror");
+  assert.equal(content.threatForRoll(0.949, 3), "horror");
+  assert.equal(content.threatForRoll(0.95, 3), "catastrophe");
+  /* На 1–2 этажах катастрофы нет: самый высокий бросок — ужас. */
+  assert.equal(content.threatForRoll(0.95, 1), "horror");
 
   // rollEnemy → threat → level → выбор дополнительных приёмов/пассивки
   const sequence = [0.1, 0.99, 0.99, 0.1, 0.1, 0.1, 0.1];
   let i = 0;
   const rng = () => sequence[i++ % sequence.length];
-  const catastrophe = battle.spawnEnemy(1, false, rng);
+  /* 3-й этаж: на 1–2 катастрофы не бывает. */
+  const catastrophe = battle.spawnEnemy(3, false, rng);
   assert.equal(catastrophe.threat, "catastrophe");
   const special = catastrophe.moves.filter((m) =>
     ["wound", "curse", "drain", "sunder", "bell_stun"].includes(m),

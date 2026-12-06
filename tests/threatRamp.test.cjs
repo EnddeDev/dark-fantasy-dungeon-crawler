@@ -20,8 +20,14 @@ function load(entry, name) {
 const content = load("src/game/content.ts", "content");
 const { threatChances, threatForRoll, rollThreat } = content;
 
-test("угрозы: до 10-го этажа базовые 80 / 15 / 5", () => {
-  for (const floor of [1, 5, 10]) {
+test("угрозы: на 1–2 этажах катастрофы нет, её шанс уходит обычным монстрам", () => {
+  for (const floor of [1, 2]) {
+    assert.deepEqual(threatChances(floor), { normal: 85, horror: 15, catastrophe: 0 }, `этаж ${floor}`);
+  }
+});
+
+test("угрозы: с 3-го до 10-го этажа базовые 80 / 15 / 5", () => {
+  for (const floor of [3, 5, 10]) {
     assert.deepEqual(threatChances(floor), { normal: 80, horror: 15, catastrophe: 5 }, `этаж ${floor}`);
   }
 });
@@ -58,9 +64,16 @@ test("угрозы: выбор по броску учитывает этаж", (
   assert.equal(rollThreat(() => 0.5, 30), "horror");
 });
 
-test("угрозы: до 10-го этажа прежние пороги 0.8 и 0.95", () => {
-  assert.equal(threatForRoll(0.799), "normal");
-  assert.equal(threatForRoll(0.8), "horror");
-  assert.equal(threatForRoll(0.949), "horror");
-  assert.equal(threatForRoll(0.95), "catastrophe");
+test("угрозы: на 3–10 этажах прежние пороги 0.8 и 0.95", () => {
+  assert.equal(threatForRoll(0.799, 3), "normal");
+  assert.equal(threatForRoll(0.8, 3), "horror");
+  assert.equal(threatForRoll(0.949, 3), "horror");
+  assert.equal(threatForRoll(0.95, 3), "catastrophe");
+});
+
+test("угрозы: на 1–2 этажах катастрофа не выпадает даже на максимальном броске", () => {
+  for (const floor of [1, 2]) {
+    assert.equal(threatForRoll(0.95, floor), "horror", `этаж ${floor}`);
+    assert.equal(threatForRoll(0.9999, floor), "horror", `этаж ${floor}`);
+  }
 });

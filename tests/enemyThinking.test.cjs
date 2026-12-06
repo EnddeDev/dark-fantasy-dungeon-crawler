@@ -23,7 +23,7 @@ function hero(extra = {}) {
 
 /** Бой с заданным набором ходов врага. Монстр фиксирован, чтобы не зависеть от жребия. */
 function fixture(moves, hpShare = 1) {
-  const b = battle.newBattle(hero({ hp: 300 }), 3, false, "classic", 0, 0, "normal", "husk");
+  const b = battle.newBattle(hero({ hp: 300 }), 4, false, "classic", 0, 0, "normal", "husk");
   b.enemy.def = { ...b.enemy.def, id: "fixture", race: "none", type: "strong", moves: [...moves], passive: null };
   b.enemy.moves = [...moves];
   b.enemy.passive = null;
@@ -77,7 +77,7 @@ test("обычный монстр заранее объявляет сокруш
   let announced = 0;
   for (let seed = 1; seed <= 40; seed++) {
     withSeed(seed, () => {
-      const b = battle.newBattle(hero({ hp: 300 }), 3, false, "classic", 0, 0, "normal", "husk");
+      const b = battle.newBattle(hero({ hp: 300 }), 4, false, "classic", 0, 0, "normal", "husk");
       if (!b.enemy.announced) return;
       announced += 1;
       assert.equal(b.enemy.announced, "heavy", "объявляется только сокрушительный удар");
@@ -132,6 +132,6 @@ test("ход врага запоминается и объявленный по�
 });
 
 test("новый бой начинается без истории хода", () => {
-  const b = battle.newBattle(hero({ hp: 300 }), 3, false, "classic", 0, 0, "normal", "husk");
+  const b = battle.newBattle(hero({ hp: 300 }), 4, false, "classic", 0, 0, "normal", "husk");
   assert.equal(b.enemy.lastMove, null);
 });
