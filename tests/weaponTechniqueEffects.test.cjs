@@ -370,6 +370,69 @@ test("Повторение без предыдущего приёма и сви�
   assert.ok(after.log.some((l) => l.text.includes("пока нечего")));
 });
 
+/** Палочка с «Повторением» и свитки в сумке: свиток читается из слота сумки. */
+function repeatFixture(bag) {
+  const b = fixture("repeat_last", "wand_ash", { int: 6 });
+  b.bag = { ...bag };
+  b.pouch = [...Object.keys(bag), null, null, null, null, null].slice(0, 5);
+  return b;
+}
+
+test("Повторение: свиток не тратится из сумки и повторяется, пока не прочитан другой свиток", () => {
+  const b = repeatFixture({ scroll_spark: 2 });
+  const read = withRandom(0.5, () => battle.playerAct(b, { type: "item", id: "scroll_spark" }));
+  assert.equal(read.bag.scroll_spark, 1, "первый свиток тратится как обычно");
+  assert.deepEqual(read.lastRepeat, { kind: "item", id: "scroll_spark" });
+  const hp0 = read.enemy.hp;
+  read.p.techCds = {};
+  const rep = withRandom(0.5, () => battle.playerAct(read, { type: "weapon_skill" }));
+  assert.equal(rep.bag.scroll_spark, 1, "повтор не тратит свиток из сумки");
+  assert.ok(rep.enemy.hp < hp0, "повтор наносит урон свитка");
+  assert.ok(rep.log.some((l) => l.text.includes("Повторение: Свиток искры")));
+});
+
+test("Повторение: свиток повторяется, даже если его уже нет в сумке", () => {
+  const b = repeatFixture({ scroll_spark: 1 });
+  const read = withRandom(0.5, () => battle.playerAct(b, { type: "item", id: "scroll_spark" }));
+  assert.equal(read.bag.scroll_spark, undefined, "свиток кончился");
+  read.p.techCds = {};
+  const hp0 = read.enemy.hp;
+  const rep = withRandom(0.5, () => battle.playerAct(read, { type: "weapon_skill" }));
+  assert.ok(rep.enemy.hp < hp0, "повтор без свитка в сумке всё равно наносит урон");
+  assert.equal(rep.bag.scroll_spark, undefined, "в сумке ничего не появилось");
+});
+
+test("Повторение: можно повторять много раз по перезарядке, каждый повтор без траты", () => {
+  const b = repeatFixture({ scroll_spark: 1 });
+  let s = withRandom(0.5, () => battle.playerAct(b, { type: "item", id: "scroll_spark" }));
+  for (let i = 0; i < 3; i++) {
+    s.p.techCds = {};
+    const hp0 = s.enemy.hp;
+    s = withRandom(0.5, () => battle.playerAct(s, { type: "weapon_skill" }));
+    assert.ok(s.enemy.hp < hp0, `повтор ${i + 1}`);
+    assert.equal(s.bag.scroll_spark, undefined);
+  }
+});
+
+test("Повторение: новый свиток заменяет запомненный", () => {
+  const b = repeatFixture({ scroll_spark: 1, scroll_fire: 1 });
+  let s = withRandom(0.5, () => battle.playerAct(b, { type: "item", id: "scroll_spark" }));
+  s = withRandom(0.5, () => battle.playerAct(s, { type: "item", id: "scroll_fire" }));
+  assert.deepEqual(s.lastRepeat, { kind: "item", id: "scroll_fire" });
+});
+
+test("Повторение: Немота запрещает свиток — отказ без траты концентрации и перезарядки", () => {
+  const b = repeatFixture({ scroll_spark: 1 });
+  const read = withRandom(0.5, () => battle.playerAct(b, { type: "item", id: "scroll_spark" }));
+  read.p.techCds = {};
+  read.p.statuses.sealItems = 1;
+  const conc = read.p.concentration;
+  const after = withRandom(0.5, () => battle.playerAct(read, { type: "weapon_skill" }));
+  assert.equal(after.p.concentration, conc, "концентрация не тронута");
+  assert.equal(after.p.techCds.repeat_last ?? 0, 0, "перезарядка не выставлена");
+  assert.ok(after.log.some((l) => l.text.includes("Немота")));
+});
+
 test("Крушение: раскол −5 брони и враг без защиты на 1 раунд", () => {
   const b = fixture("hew", "axe", { str: 6 });
   const armorBefore = b.enemy.armor;
