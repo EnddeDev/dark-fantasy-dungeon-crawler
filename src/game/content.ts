@@ -1456,7 +1456,7 @@ export const WEAPON_TECHNIQUES: Record<string, WeaponSkillDef> = Object.fromEntr
  */
 /** Базы, которые получают линейку своего типа оружия (вид берётся из WEAPON_TYPE_FIX). */
 const NEW_POOL_BASE_TYPE: Record<string, WeaponType> = {
-  knife: "dagger", dagger: "dagger", rapier: "rapier", sword: "sword", staff: "staff", axe: "axe",
+  knife: "dagger", dagger: "dagger", start_offknife: "dagger", rapier: "rapier", sword: "sword", staff: "staff", axe: "axe",
   hammer: "hammer", greatsword: "greatsword", greataxe: "greataxe", spear: "spear", warhammer2: "warhammer", wand_ash: "wand",
 };
 

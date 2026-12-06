@@ -1,4 +1,5 @@
 import type { GearBaseDef } from "./content";
+import { techniqueFor } from "./weaponTechniques";
 
 /** Стартовые варианты снаряжения, чтобы в лавке 1-го уровня было ≥6 моделей на каждый слот. */
 const G = (g: GearBaseDef): GearBaseDef => g;
@@ -8,7 +9,7 @@ export const SHOP_STARTER_GEAR: GearBaseDef[] = [
   G({ id: "start_mace", name: "Учебная булава", slot: "mainHand", gearClass: "medium", stat: "str", dmg: [5, 9], level: 1, minFloor: 1, idIntReq: 2, idGoldCost: 30, desc: "Тяжёлая головка на короткой рукояти.", preferredEpic: "blood_lance" }),
   G({ id: "start_wand", name: "Ученическая палочка", slot: "mainHand", gearClass: "light", stat: "int", dmg: [3, 7], level: 1, minFloor: 1, idIntReq: 2, idGoldCost: 30, desc: "Искрит, если ею постучать по камню.", preferredEpic: "fireball" }),
   // Левая рука
-  G({ id: "start_offknife", name: "Лёгкий кинжал", slot: "offHand", gearClass: "light", stat: "agi", dmg: [3, 5], level: 1, minFloor: 1, idIntReq: 2, idGoldCost: 30, desc: "Для второй руки.", preferredEpic: "shadow_volley" }),
+  G({ id: "start_offknife", name: "Лёгкий кинжал", slot: "offHand", gearClass: "light", stat: "agi", dmg: [3, 5], level: 1, minFloor: 1, idIntReq: 2, idGoldCost: 30, desc: "Для второй руки.", preferredEpic: "shadow_volley", weaponSkill: techniqueFor("snake_bite") }),
   G({ id: "start_smallshield", name: "Малый щит", slot: "offHand", shield: true, gearClass: "medium", stat: "str", armor: 2, hp: 12, level: 1, minFloor: 1, idIntReq: 2, idGoldCost: 35, desc: "Доски, окованные полосой.", preferredEpic: "ash_aegis" }),
   G({ id: "start_focus", name: "Ученический фокус", slot: "offHand", gearClass: "light", stat: "int", hp: 10, level: 1, minFloor: 1, idIntReq: 2, idGoldCost: 30, desc: "Кристалл в медной оправе.", preferredEpic: "fireball" }),
   // Шлемы
