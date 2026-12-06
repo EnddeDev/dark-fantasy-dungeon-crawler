@@ -5864,7 +5864,7 @@ export function playerAct(b0: BattleState, a: PlayerAction): BattleState {
 }
 
 /** takeTurn=false — внутренний розыгрыш (бросок расходника приёмом дуэлянт): ход не тратится, концентрация не меняется. */
-function actInternal(b0: BattleState, a: PlayerAction, takeTurn: boolean): BattleState {
+function actInternal(b0: BattleState, a: PlayerAction, takeTurn: boolean, repeat = false): BattleState {
   if (b0.over || b0.queue[b0.idx] !== "p") return b0;
   const b = clone(b0);
   /* Страх: защиту герой уже занял в начале хода (beginTurn). Пока страх держится,
@@ -6014,12 +6014,20 @@ function actInternal(b0: BattleState, a: PlayerAction, takeTurn: boolean): Battl
       if (ws.effect === "repeat_last") {
         const last = b.lastRepeat;
         if (!last) return err("Повторять пока нечего.");
+        /* Свиток повторяется без сумки, но его условия действуют: Немота и нужный ИНТ. Отказ — без траты и перезарядки. */
+        if (last.kind === "item") {
+          const lastDef = ITEMS[last.id];
+          if (!lastDef?.use) return err("Повторять пока нечего: последний свиток не читается.");
+          if (b.p.statuses.sealItems > 0) return err("Немота запрещает свитки в этот ход.");
+          const lastReq = consumableIntReq(lastDef, b.p.intDiscount);
+          if (b.p.stats.int < lastReq) return err(`Для «${lastDef.name}» нужен Интеллект ${lastReq}.`);
+        }
         const savedSkill = b.p.weaponSkill;
         if (last.kind === "tech") {
           setTechCd(b, last.ws.id, 0);
           b.p.weaponSkill = last.ws;
         }
-        const repeated = actInternal(b, last.kind === "tech" ? { type: "weapon_skill" } : { type: "item", id: last.id }, false);
+        const repeated = actInternal(b, last.kind === "tech" ? { type: "weapon_skill" } : { type: "item", id: last.id }, false, true);
         Object.assign(b, repeated);
         b.p.weaponSkill = savedSkill;
         push(b, `Повторение: ${last.kind === "tech" ? last.ws.name : (ITEMS[last.id]?.name ?? last.id)}.`, "p");
@@ -6561,8 +6569,11 @@ function actInternal(b0: BattleState, a: PlayerAction, takeTurn: boolean): Battl
       if ((def.kind === "special" && def.use.type !== "special_water") || def.kind === "reagent") {
         return err("Этот предмет используется только на карте.");
       }
-      if (!b.bag[a.id]) return err(`«${def.name}» закончился.`);
-      if (!battleItemAvailable(b, a.id)) return err("В бою доступны только предметы из сумки и созданные в бою.");
+      /* Повтор приёма: свиток не нужен в сумке (условия проверил вызывающий). */
+      if (!repeat) {
+        if (!b.bag[a.id]) return err(`«${def.name}» закончился.`);
+        if (!battleItemAvailable(b, a.id)) return err("В бою доступны только предметы из сумки и созданные в бою.");
+      }
       const u = def.use;
       const req = consumableIntReq(def, b.p.intDiscount);
       if (b.p.stats.int < req) return err(`Для «${def.name}» нужен Интеллект ${req}.`);
@@ -6851,6 +6862,8 @@ function actInternal(b0: BattleState, a: PlayerAction, takeTurn: boolean): Battl
         }
       }
 
+      /* Повтор приёма: свиток не списывается из сумки и не считается использованным предметом. */
+      if (repeat) break;
       const scrollSaveChance = (hasPassive(b, "echo") ? 0.35 : 0) + effectPower(b, "scroll_save") / 100 +
         (hasPassive(b, "arch_archmage_5") ? 0.25 : 0);
       /* До траты: созданное в бою тратится первым, поэтому признак «из сумки» берём сейчас. */

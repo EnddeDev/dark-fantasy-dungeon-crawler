@@ -29,7 +29,7 @@ export const NEW_WEAPON_TECHNIQUES: (Omit<WeaponSkillDef, "effect"> & { effect: 
   { id: "fencing", name: "Фехтование", intReq: 3, cooldown: 3, scaleStat: "agi", scaleMult: 2.4, effect: "fencing_pierce", desc: "Этот ход действует; следующие атаки героя наносят урон сквозь защиту." },
   { id: "feint", name: "Обманка", intReq: 3, cooldown: 3, scaleStat: "agi", scaleMult: 1.8, effect: "feint", desc: "Атака, заканчивает ход. На один ход: на действие врага с шансом 20% — половина урона и конец его хода." },
   // Волшебная палочка
-  { id: "repeat_last", name: "Повторение", intReq: 4, cooldown: 3, scaleStat: "int", scaleMult: 2.4, effect: "repeat_last", magic: true, desc: "Повторяет последний использованный свиток или приём. Тратит ресурсы как обычный приём." },
+  { id: "repeat_last", name: "Повторение", intReq: 4, cooldown: 3, scaleStat: "int", scaleMult: 2.4, effect: "repeat_last", magic: true, desc: "Повторяет последний использованный приём или свиток. Свиток не нужен в сумке и не тратится: повторять можно, пока не использован другой свиток. Сам Повтор тратит ресурсы как обычный приём." },
   { id: "bubble", name: "Пузырь", intReq: 3, cooldown: 3, scaleStat: "int", scaleMult: 2.0, effect: "bubble", magic: true, desc: "Барьер 10 + бонус приёма на 3 хода. Поглощённый урон при окончании возвращается врагу магическим уроном." },
   { id: "spark", name: "Искра", intReq: 3, cooldown: 3, scaleStat: "int", scaleMult: 2.5, effect: "spark", magic: true, element: "fire", desc: "Магический урон 25 + бонус приёма. Горение на себя и врага: 3 + бонус приёма за раунд." },
   // Меч
