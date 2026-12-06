@@ -6,7 +6,7 @@ import { CHEST_RARITY_WEIGHTS, DUNGEON_GOLD_SHARE, GEAR_BASES, ITEMS, consumable
 import { cellIdx, findPath, monsterKindAt, monsterThreatAt, openDirs, trapKindAt, trapsWithin, wallBetween } from "../game/maze";
 import { moveMonsters } from "../game/monsterMove";
 import { rollEnemy } from "../game/enemyPool";
-import { rollThreat } from "../game/content";
+import { rollThreat, THREAT_NO_CATASTROPHE_MAX_FLOOR } from "../game/content";
 import { pruneRunLoot } from "../game/runLoot";
 import { CHILL_HEAL_MULT, curseTickFrom, magicTickFrom, refreshedTick, trapTickFrom } from "../game/statusEffects";
 import { FOOD_STAMINA } from "../game/stamina";
@@ -744,7 +744,9 @@ export class DungeonController {
 
     /* Старые карты без привязки к комнатам: событие срабатывает на клетке. */
     if (!m.eventSpawns?.length && m.events.includes(idx) && !m.usedEvents.includes(idx)) {
-      const ev = MAP_EVENTS[Math.floor(Math.random() * MAP_EVENTS.length)];
+      /* На первых этажах нет события с катастрофой (трещина в полу): такие карты берут только обычные события. */
+      const pool = r.floor <= THREAT_NO_CATASTROPHE_MAX_FLOOR ? MAP_EVENTS.filter((e) => !(e.summon && "battle" in e.summon && e.summon.battle === "catastrophe")) : MAP_EVENTS;
+      const ev = pool[Math.floor(Math.random() * pool.length)];
       commitPlayer();
       this.model.setRun({
         ...r,

@@ -2889,7 +2889,16 @@ export interface ThreatChances {
  * Когда обычные исчезли (30-й этаж), каждый следующий этаж переносит 1 п.п. с ужаса на катастрофу,
  * пока ужас не уйдёт в ноль (катастрофа станет 100% на 105-м этаже).
  */
+/** На первых этажах катастрофы не бывает: её шанс уходит обычным монстрам. */
+export const THREAT_NO_CATASTROPHE_MAX_FLOOR = 2;
+
 export function threatChances(floor: number): ThreatChances {
+  const c = rampedThreatChances(floor);
+  if (Math.floor(floor) > THREAT_NO_CATASTROPHE_MAX_FLOOR) return c;
+  return { normal: c.normal + c.catastrophe, horror: c.horror, catastrophe: 0 };
+}
+
+function rampedThreatChances(floor: number): ThreatChances {
   const n = Math.max(0, Math.floor(floor) - THREAT_RAMP_FLOOR);
   const a = Math.min(n, THREAT_NORMAL_RAMP_STEPS);
   const k = Math.max(0, n - THREAT_NORMAL_RAMP_STEPS);
