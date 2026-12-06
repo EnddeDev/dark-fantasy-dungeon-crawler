@@ -15,7 +15,8 @@ import {
   type AttackKind,
 } from "./battle";
 import { ARCHETYPES, type ArchetypeId } from "./archetypes";
-import { ITEMS } from "./content";
+import { ITEMS, type ItemDef } from "./content";
+import { pouchIds } from "./pouch";
 import { STAMINA_BACKPACK, STAMINA_GUARD, STAMINA_TECHNIQUE_EXTRA, STAMINA_TURN_RECOVERY, STAMINA_UNARMED, staminaMax } from "./stamina";
 import { EXHAUST_ROUNDS, OIL_NAMES, OIL_ROUNDS, dotBaseTick, dotTickSpan, type OilKind } from "./statusEffects";
 import type { DamageNumberType } from "./damageNumbers";
@@ -57,15 +58,15 @@ export interface DuelProc {
   value: number;
 }
 
-/** Масло из сумки: снимок на начало дуэли. Расходуется в дуэли, в сумке игрока не списывается (как зелья). */
-export interface DuelOil {
+/** Использование предмета из сумки (как в содержимом предметов). */
+export type DuelItemUse = NonNullable<ItemDef["use"]>;
+
+/** Предмет слота сумки: снимок на начало дуэли. Расходуется в дуэли, в сумке игрока не списывается (как зелья). */
+export interface DuelItem {
   id: string;
   name: string;
-  oil: OilKind;
-  power: number;
-  cut: number;
-  /** Сколько раундов держится смазка. */
-  coat: number;
+  kind: ItemDef["kind"];
+  use: DuelItemUse;
   count: number;
 }
 
@@ -116,9 +117,10 @@ export interface DuelFighter {
   /** Значение характеристики, которую требует приём оружия (ХАР в формуле урона). */
   /** Все приёмы героя (как в бою). Выбирается любой, который не на перезарядке. */
   skills: DuelSkill[];
-  potions: number;
-  /** Масла в сумке (снимок на начало дуэли). */
-  oils: DuelOil[];
+  /** Сумка героя: предметы слотов сумки на начало дуэли (как в бою). */
+  items: DuelItem[];
+  /** Характеристики для масштаба предметов: урон свитков — ИНТ, метательного — ЛОВ. */
+  stats: { str: number; agi: number; int: number };
   /** Смазка клинка, которую наложило масло. */
   coat: DuelCoat | null;
   /** Проки клинка по свойствам предметов. */
@@ -181,13 +183,11 @@ export type DuelAction =
   | { type: "technique"; id: string }
   | { type: "archetype_skill" }
   | { type: "guard" }
-  | { type: "potion" }
-  | { type: "oil"; id: string }
+  | { type: "item"; id: string }
   | { type: "pass" }
   | { type: "flee" };
 
 export const DUEL_TURN_MS = 20_000;
-export const DUEL_POTION_HEAL = 28;
 /** Защита: +10 брони (вместо урона × 0,5). */
 export const DUEL_GUARD_ARMOR = 10;
 /** Старт дуэли: половина максимума выносливости. */
@@ -260,14 +260,12 @@ export function fighterFromPlayer(userId: string, player: Player): DuelFighter {
   const archmage = player.passives.includes("arch_archmage_10") ? 10 : player.passives.includes("arch_archmage_5") ? 5 : 0;
   const magicMult = 1 + (d.effectPower.magic_power ?? 0) / 100 + (archmage >= 5 ? UNITY_MAGIC_BONUS : 0);
 
-  /* Масла в сумке: снимок, как у зелий. */
-  const oils: DuelOil[] = [];
-  for (const [id, count] of Object.entries(player.bag)) {
+  /* Сумка: все предметы слотов сумки (как в бою), количество — из рюкзака. Снимок на начало дуэли. */
+  const items: DuelItem[] = pouchIds(player).flatMap((id) => {
     const def = ITEMS[id];
-    const use = def?.use;
-    if (!def || !use || use.type !== "oil" || !use.oil || count <= 0) continue;
-    oils.push({ id, name: def.name, oil: use.oil, power: use.power ?? 0, cut: use.cut ?? 0, coat: use.coat ?? 3, count });
-  }
+    const count = player.bag[id] ?? 0;
+    return def?.use && count > 0 ? [{ id, name: def.name, kind: def.kind, use: def.use, count }] : [];
+  });
 
   return {
     userId,
@@ -285,8 +283,8 @@ export function fighterFromPlayer(userId: string, player: Player): DuelFighter {
     intStat: player.stats.int,
     skills,
     skillCds: {},
-    potions: player.bag.potion_s ?? 0,
-    oils,
+    items,
+    stats: { str: player.stats.str, agi: player.stats.agi, int: player.stats.int },
     coat: null,
     procs,
     archmage,
@@ -313,13 +311,30 @@ type LegacyFighter = DuelFighter & {
   skillStat?: number;
   cooldown?: number;
   ap?: number;
+  /** До сумки: зелья малого размера и масла отдельными полями. */
+  potions?: number;
+  oils?: { id: string; count: number }[];
 };
+
+/** Старые дуэли: зелья и масла переводятся в предметы сумки. */
+function legacyItems(f: LegacyFighter): DuelItem[] {
+  const items: DuelItem[] = [];
+  const small = ITEMS.potion_s;
+  if ((f.potions ?? 0) > 0 && small?.use) {
+    items.push({ id: "potion_s", name: small.name, kind: small.kind, use: small.use, count: f.potions ?? 0 });
+  }
+  for (const o of f.oils ?? []) {
+    const def = ITEMS[o.id];
+    if (def?.use && o.count > 0) items.push({ id: o.id, name: def.name, kind: def.kind, use: def.use, count: o.count });
+  }
+  return items;
+}
 
 export function normalizeDuel(state: DuelState): DuelState {
   const fix = (f: DuelFighter): DuelFighter => {
     /* Старые дуэли: один приём и общая перезарядка. Переводим в список приёмов с перезарядкой по id. */
     const legacy = f as LegacyFighter;
-    const { skill: legacySkill, skillStat: legacyStat, cooldown: legacyCooldown, ap: _ap, ...rest } = legacy;
+    const { skill: legacySkill, skillStat: legacyStat, cooldown: legacyCooldown, ap: _ap, potions: _potions, oils: _oils, ...rest } = legacy;
     const skills: DuelSkill[] = f.skills ?? (legacySkill ? [{ ...legacySkill, id: "weapon", source: f.weaponName, statValue: legacyStat ?? 0 }] : []);
     const skillCds: Record<string, number> = f.skillCds ?? (legacySkill ? { weapon: legacyCooldown ?? 0 } : {});
     const hands: DuelHand[] = f.hands ?? [
@@ -337,7 +352,8 @@ export function normalizeDuel(state: DuelState): DuelState {
       invulnerable: f.invulnerable ?? false,
       bulwarkBonus: f.bulwarkBonus ?? 0,
       effects: f.effects ?? [],
-      oils: f.oils ?? [],
+      items: f.items ?? legacyItems(legacy),
+      stats: f.stats ?? { str: 0, agi: 0, int: f.intStat },
       coat: f.coat ?? null,
       procs: f.procs ?? {},
       archmage: f.archmage ?? 0,
@@ -425,7 +441,7 @@ export function duelConcentrationDelta(action: DuelAction): number {
   if (action.type === "technique") return -TECHNIQUE_CONCENTRATION;
   if (action.type === "archetype_skill") return -SPECIAL_CONCENTRATION;
   if (action.type === "guard") return GUARD_CONCENTRATION;
-  if (action.type === "potion" || action.type === "oil") return POTION_CONCENTRATION;
+  if (action.type === "item") return POTION_CONCENTRATION;
   return 0;
 }
 
@@ -839,6 +855,155 @@ function runArchetypeSpecial(state: DuelState, side: DuelSide) {
  * Ход игрока. Возвращает новое состояние; при ошибке команда отклоняется
  * (сервер проверяет то же самое через duelActionError).
  */
+/** Виды предметов сумки, которые работают в дуэли. Остальные показываются с причиной. */
+const DUEL_ITEM_TYPES: readonly string[] = [
+  "heal", "stamina", "antidote", "cleanse", "special_water", "oil",
+  "damage", "throw", "explosion", "chill", "crystal_freeze", "burn_flask", "bleed", "poison", "acid", "sunder_damage", "blight", "wither",
+];
+
+/** Почему предмет нельзя применить в дуэли. null — можно. */
+export function duelItemBlock(use: DuelItemUse): string | null {
+  if (DUEL_ITEM_TYPES.includes(use.type)) return null;
+  if (use.type === "flee") return "В дуэли нельзя сбежать: есть сдача.";
+  if (use.type === "scroll_creation") return "В дуэли свитки не создаются.";
+  if (use.type === "special_torch" || use.type.startsWith("special_")) return "Этот предмет используется только на карте.";
+  return "В дуэли этот предмет пока не действует.";
+}
+
+/** Эффекты, которые снимают антидот и очищение. */
+const CLEANSABLE: DuelEffectKind[] = ["burn", "bleed", "poison", "ice", "chill", "drain", "noheal"];
+
+/** Сила предмета: базовая сила плюс масштаб от характеристики (свитки — ИНТ, метательное — ЛОВ). */
+function itemPowerOf(f: DuelFighter, item: DuelItem): number {
+  const u = item.use;
+  const stat = u.scaleStat ? f.stats[u.scaleStat as keyof DuelFighter["stats"]] ?? 0 : 0;
+  return (u.power ?? 0) + (u.scale ?? 0) * stat;
+}
+
+/** Накладывает неперио­дический эффект, заменяя такой же. Не накладывается на мёртвого. */
+function putEffect(state: DuelState, side: DuelSide, e: DuelEffect) {
+  const f = state[side];
+  if (f.hp <= 0) return;
+  f.effects = [...f.effects.filter((x) => x.kind !== e.kind), e];
+}
+
+/**
+ * Применяет предмет из сумки. Виды урона и эффектов повторяют бой по смыслу:
+ * свитки и взрыв бьют магией (без брони), метательное и зелья — физически (броня цели учитывается).
+ */
+function applyDuelItem(state: DuelState, side: DuelSide, item: DuelItem) {
+  const actor = state[side];
+  const target = state[other(side)];
+  const u = item.use;
+  const power = itemPowerOf(actor, item);
+  const rounds = u.rounds ?? 3;
+  switch (u.type) {
+    case "heal": {
+      const healed = healFighter(state, side, power);
+      say(state, `${actor.name}: ${item.name} — +${healed} здоровья (${actor.hp}/${actor.maxHp}).`);
+      break;
+    }
+    case "stamina": {
+      const before = actor.stamina;
+      actor.stamina = Math.min(actor.staminaMax, actor.stamina + Math.round(power));
+      say(state, `${actor.name}: ${item.name} — +${actor.stamina - before} выносливости.`);
+      break;
+    }
+    case "antidote":
+    case "cleanse": {
+      actor.effects = actor.effects.filter((e) => !CLEANSABLE.includes(e.kind));
+      const healed = power > 0 ? healFighter(state, side, power) : 0;
+      say(state, `${actor.name}: ${item.name} — эффекты сняты${healed > 0 ? `, +${healed} здоровья` : ""}.`);
+      break;
+    }
+    case "special_water": {
+      actor.effects = actor.effects.filter((e) => e.kind !== "burn");
+      const healed = healFighter(state, side, u.power ?? 5);
+      say(state, `${actor.name}: ${item.name} — горение снято, +${healed} здоровья.`);
+      break;
+    }
+    case "oil": {
+      if (!u.oil) break;
+      actor.coat = { oil: u.oil, power: u.power ?? 0, cut: u.cut ?? 0, rounds: u.coat ?? 3 };
+      say(state, `${actor.name} смазывает клинок: ${OIL_NAMES[u.oil]}, ${u.coat ?? 3} раунда.`);
+      break;
+    }
+    case "damage":
+    case "throw":
+    case "explosion":
+    case "chill":
+    case "crystal_freeze":
+    case "burn_flask":
+    case "bleed":
+    case "poison":
+    case "acid":
+    case "sunder_damage":
+    case "blight":
+    case "wither": {
+      const magic = item.kind === "scroll" || ["explosion", "sunder_damage", "blight", "wither"].includes(u.type);
+      const type: DamageNumberType = magic
+        ? "magic"
+        : u.type === "burn_flask"
+          ? "fire"
+          : u.type === "crystal_freeze"
+            ? "ice"
+            : u.type === "poison" || u.type === "blight"
+              ? "poison"
+              : u.type === "bleed"
+                ? "bleed"
+                : "phys";
+      /* Порча снижает урон на 20%. */
+      const base = Math.max(1, Math.round(u.type === "blight" ? power * 0.8 : power));
+      if (target.invulnerable) {
+        say(state, `${target.name} неуязвим: ${item.name} не проходит.`);
+      } else {
+        const dmg = magic ? Math.max(1, Math.round(base * actor.magicMult)) : Math.max(1, base - armorNow(target));
+        target.hp -= dmg;
+        recordHit(state, other(side), "dmg", dmg, type);
+        say(state, `${actor.name}: ${item.name} — ${dmg} урона.`, type);
+      }
+      const to = other(side);
+      if (target.hp > 0) {
+        switch (u.type) {
+          case "burn_flask":
+            applyDot(state, to, { kind: "burn", name: "Горение", source: side, value: dotBaseTick("burn", actor.level), rounds });
+            break;
+          case "bleed":
+            applyDot(state, to, { kind: "bleed", name: "Кровотечение", source: side, value: dotBaseTick("bleed", actor.level), rounds });
+            break;
+          case "poison":
+            applyDot(state, to, { kind: "poison", name: "Яд", source: side, value: dotBaseTick("poison", actor.level), rounds });
+            break;
+          case "blight":
+            applyDot(state, to, { kind: "poison", name: "Порча", source: side, value: dotBaseTick("blight", actor.level), rounds });
+            break;
+          case "crystal_freeze":
+            applyDot(state, to, { kind: "ice", name: "Обморожение", source: side, value: dotBaseTick("chill", actor.level), rounds, pct: DUEL_CHILL_PCT });
+            putEffect(state, to, { kind: "chill", name: "Обморожение", rounds, value: DUEL_CHILL_PCT, source: side });
+            break;
+          case "chill":
+            putEffect(state, to, { kind: "chill", name: "Обморожение", rounds, value: DUEL_CHILL_PCT, source: side });
+            break;
+          case "acid":
+            putEffect(state, to, { kind: "break", name: "Раскол", rounds: DUEL_BREAK_ROUNDS, value: DUEL_BREAK_VALUE, source: side });
+            break;
+          case "sunder_damage":
+            putEffect(state, to, { kind: "break", name: "Раскол", rounds: DUEL_BREAK_ROUNDS, value: 2, source: side });
+            break;
+          case "wither":
+            putEffect(state, to, { kind: "noheal", name: "Увядание", rounds, value: 0, source: side });
+            break;
+          default:
+            break;
+        }
+      }
+      break;
+    }
+    default:
+      break;
+  }
+}
+
 export function duelAction(state0: DuelState, side: DuelSide, action: DuelAction, now = Date.now()): DuelState {
   const state: DuelState = structuredClone(state0);
   alignLog(state);
@@ -904,22 +1069,13 @@ export function duelAction(state0: DuelState, side: DuelSide, action: DuelAction
       say(state, `${actor.name} закрывается и готовится к удару: броня +${DUEL_GUARD_ARMOR}.`);
       break;
     }
-    case "potion": {
+    case "item": {
+      /* Предмет из сумки: тратит выносливость и расходуется; эффект — по виду предмета. */
+      const item = actor.items.find((x) => x.id === action.id)!;
       actor.stamina -= STAMINA_BACKPACK;
       actor.concentration = clampConcentration(actor.concentration + POTION_CONCENTRATION);
-      actor.potions -= 1;
-      const healed = healFighter(state, side, DUEL_POTION_HEAL);
-      say(state, `${actor.name} выпивает зелье: +${healed} здоровья (${actor.hp}/${actor.maxHp}).`);
-      break;
-    }
-    case "oil": {
-      /* Масло из сумки: смазывает клинок на срок масла; эффект — на каждом попадании. */
-      const item = actor.oils.find((o) => o.id === action.id)!;
-      actor.stamina -= STAMINA_BACKPACK;
-      actor.concentration = clampConcentration(actor.concentration + POTION_CONCENTRATION);
-      actor.oils = actor.oils.flatMap((o) => (o.id !== item.id ? [o] : o.count > 1 ? [{ ...o, count: o.count - 1 }] : []));
-      actor.coat = { oil: item.oil, power: item.power, cut: item.cut, rounds: item.coat };
-      say(state, `${actor.name} смазывает клинок: ${OIL_NAMES[item.oil]}, ${item.coat} раунда.`);
+      actor.items = actor.items.flatMap((x) => (x.id !== item.id ? [x] : x.count > 1 ? [{ ...x, count: x.count - 1 }] : []));
+      applyDuelItem(state, side, item);
       break;
     }
     case "pass": {
@@ -1250,13 +1406,14 @@ export function duelActionError(state: DuelState, side: DuelSide, action: DuelAc
     case "guard":
       if (actor.stamina < STAMINA_GUARD) return `Не хватает выносливости для защиты: нужно ${STAMINA_GUARD}`;
       return null;
-    case "potion":
-      if (actor.potions <= 0) return "Зелий не осталось";
-      if (actor.stamina < STAMINA_BACKPACK) return `Не хватает выносливости для зелья: нужно ${STAMINA_BACKPACK}`;
-      return null;
-    case "oil": {
-      if (!actor.oils.some((o) => o.id === action.id)) return "Этого масла нет в сумке";
-      if (actor.stamina < STAMINA_BACKPACK) return `Не хватает выносливости для смазки: нужно ${STAMINA_BACKPACK}`;
+    case "item": {
+      const item = actor.items.find((x) => x.id === action.id);
+      if (!item || item.count <= 0) return "Этого предмета нет в сумке";
+      const block = duelItemBlock(item.use);
+      if (block) return block;
+      const req = item.use.intReq ?? 0;
+      if (actor.intStat < req) return `Для «${item.name}» нужен Интеллект ${req}`;
+      if (actor.stamina < STAMINA_BACKPACK) return `Не хватает выносливости для предмета: нужно ${STAMINA_BACKPACK}`;
       return null;
     }
     case "pass":
@@ -1278,8 +1435,7 @@ export function duelCanAct(state: DuelState, side: DuelSide): boolean {
   const candidates: DuelAction[] = [
     { type: "attack", kind: "normal" },
     { type: "guard" },
-    { type: "potion" },
-    ...actor.oils.map((o): DuelAction => ({ type: "oil", id: o.id })),
+    ...actor.items.map((x): DuelAction => ({ type: "item", id: x.id })),
     ...actor.skills.map((x): DuelAction => ({ type: "technique", id: x.id })),
     ...(actor.archetype ? [{ type: "archetype_skill" } as DuelAction] : []),
   ];

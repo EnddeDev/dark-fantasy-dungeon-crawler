@@ -21,7 +21,7 @@ function player(extra = {}) {
   return {
     name: "Покоритель", level: 4, xp: 0, statPoints: 0,
     stats: { str: 5, agi: 5, int: 5 }, hp: 100, gold: 0,
-    bag: { potion_s: 2 }, knownRecipes: [], armory: [], passives: [], kills: 0, shopLevel: 1,
+    bag: { potion_s: 2 }, pouch: ["potion_s", null, null, null, null], knownRecipes: [], armory: [], passives: [], kills: 0, shopLevel: 1,
     statuses: { wound: 0, curse: 0, poison: 0 },
     equip: { mainHand: null, offHand: null, head: null, body: null, feet: null, wrists: null, ring1: null, ring2: null, amulet: null },
     ...extra,
@@ -38,7 +38,7 @@ test("duel fighters reuse dungeon formulas: hp, weapon damage, evade and crit", 
   assert.ok(f.evade > 0.2 && f.evade < 0.3, `уклонение 5% за Ловкость: ${f.evade}`);
   assert.ok(f.crit > 0.05);
   assert.ok(Array.isArray(f.skills), "приёмы — список");
-  assert.equal(f.potions, 2);
+  assert.equal(f.items.find((i) => i.id === "potion_s")?.count, 2);
 });
 
 test("attack, guard, potion and turn order follow the 20 second rules", () => {
@@ -67,9 +67,8 @@ test("attack, guard, potion and turn order follow the 20 second rules", () => {
 
   const hurt = { ...guard, turn: "b" };
   hurt.a.hp = 40;
-  hurt.b.potions = 2;
-  const healed = duel.duelAction(hurt, "b", { type: "potion" }, Date.now());
-  assert.equal(healed.b.potions, 1);
+  const healed = duel.duelAction(hurt, "b", { type: "item", id: "potion_s" }, Date.now());
+  assert.equal(healed.b.items.find((i) => i.id === "potion_s")?.count, 1);
   assert.ok(healed.b.hp >= healed.b.maxHp - 1 || healed.b.hp > 40);
 
   const hit = duel.duelAction(state, "a", { type: "attack" }, Date.now());
@@ -125,7 +124,7 @@ test("ход держится, пока есть выносливость, и к
   /* Выносливости ровно на один удар: после него действий больше нет, ход переходит сам. */
   const tight = duel.createDuel("d-tight", { userId: "u1", player: player() }, { userId: "u2", player: player() }, 0);
   tight.a.stamina = duel.duelAttackCost(tight.a);
-  tight.a.potions = 0;
+  tight.a.items = [];
   const done = duel.duelAction(tight, "a", { type: "attack" }, 0);
   assert.equal(done.turn, "b", "выносливость кончилась — ход перешёл сопернику");
 });

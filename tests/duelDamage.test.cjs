@@ -20,7 +20,7 @@ function player(extra = {}) {
   return {
     name: "Покоритель", level: 4, xp: 0, statPoints: 0,
     stats: { str: 5, agi: 5, int: 5 }, hp: 100, gold: 0,
-    bag: { potion_s: 2 }, knownRecipes: [], armory: [], passives: [], kills: 0, shopLevel: 1,
+    bag: { potion_s: 2 }, pouch: ["potion_s", null, null, null, null], knownRecipes: [], armory: [], passives: [], kills: 0, shopLevel: 1,
     statuses: { wound: 0, curse: 0, poison: 0 },
     equip: { mainHand: null, offHand: null, head: null, body: null, feet: null, wrists: null, ring1: null, ring2: null, amulet: null },
     ...extra,
@@ -100,7 +100,7 @@ test("иссушение: чистый урон у цели и лечение и
 test("зелье: лечение без типа урона", () => {
   const s = duelState();
   s.a.hp = s.a.maxHp - 10;
-  const after = duel.duelAction(s, "a", { type: "potion" }, Date.now());
+  const after = duel.duelAction(s, "a", { type: "item", id: "potion_s" }, Date.now());
   assert.deepEqual(after.hits, [{ target: "a", kind: "heal", amount: 10 }]);
 });
 
